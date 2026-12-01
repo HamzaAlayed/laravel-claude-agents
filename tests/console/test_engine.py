@@ -715,6 +715,21 @@ class TestModelRates(unittest.TestCase):
             with self.subTest(model=model):
                 self.assertEqual(engine._usage_cost({"input_tokens": 1_000_000}, model), 4.0)
 
+    def test_pricing_stays_in_sync_with_agent_harness_registry(self):
+        registry = json.loads((REPO / "config" / "agent-harness.json").read_text(encoding="utf-8"))
+        pricing = registry["shared"]["budgets"]["pricing"]
+        expected = {
+            name: (float(pair["input"]), float(pair["output"]))
+            for name, pair in pricing["models"].items()
+        }
+        self.assertEqual(engine._MODEL_RATES, expected)
+        self.assertEqual(
+            engine._UNKNOWN_MODEL_RATE,
+            (float(pricing["unknownModel"]["input"]), float(pricing["unknownModel"]["output"])),
+        )
+        self.assertEqual(engine._CACHE_READ_MULTIPLIER, float(pricing["cacheReadMultiplier"]))
+        self.assertEqual(engine._CACHE_WRITE_MULTIPLIER, float(pricing["cacheWriteMultiplier"]))
+
 
 class TestRuntimeBudgetsAndTraces(EngineTestCase):
     def test_tool_call_limit_denies_and_interrupts(self):

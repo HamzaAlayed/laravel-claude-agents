@@ -172,7 +172,7 @@ def main() -> int:
     token = secrets.token_urlsafe(24)
     port = free_port(args.port)
     manager = RunManager(ROOT, sdk_client_factory)
-    httpd = make_server("127.0.0.1", port, token, manager, pack_root(), dist)
+    httpd = make_server("127.0.0.1", port, token, manager, pack_root(), dist, kernel_root=ROOT)
     url = f"http://127.0.0.1:{port}/?token={token}"
 
     def _watch_loop():

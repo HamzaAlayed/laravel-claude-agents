@@ -18,6 +18,7 @@ import secrets
 import socketserver
 import subprocess
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -25,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 from catalog import load_catalog
 
 _GUILD_KERNEL = Path(__file__).resolve().parent.parent / "guild-kernel"
+_GUILD_SCRIPT = _GUILD_KERNEL / "guild.py"
 if str(_GUILD_KERNEL) not in sys.path:
     sys.path.insert(0, str(_GUILD_KERNEL))
 import guild as guild_cli  # noqa: E402
@@ -52,11 +54,11 @@ def _delivery_steps(delivery):
     return steps
 
 
-def _default_kernel_cli(argv: list[str]) -> tuple[int, str]:
-    """Run guild-kernel against the process cwd. Client never chooses root."""
-    cmd = [sys.executable, "scripts/guild-kernel/guild.py", *argv]
+def _default_kernel_cli(argv: list[str], cwd: str | Path | None = None) -> tuple[int, str]:
+    """Run guild-kernel from the pack against the configured root. Client never chooses root."""
+    cmd = [sys.executable, str(_GUILD_SCRIPT), *argv]
     completed = subprocess.run(
-        cmd, cwd=os.getcwd(), capture_output=True, text=True
+        cmd, cwd=str(cwd) if cwd is not None else os.getcwd(), capture_output=True, text=True
     )
     return completed.returncode, (completed.stdout or "") + (completed.stderr or "")
 
@@ -103,7 +105,9 @@ class _Server(ThreadingHTTPServer):
 
     def tick_watches(self):
         """Run one watch_once for each enabled delivery. No sleep here."""
-        for name in list(self.watched):
+        with self.watched_lock:
+            names = list(self.watched)
+        for name in names:
             try:
                 result = self.watch_once(self.kernel_root, name)
             except Exception:
@@ -112,16 +116,18 @@ class _Server(ThreadingHTTPServer):
                 isinstance(result, dict)
                 and result.get("action") in ("stopped", "closed")
             ):
-                self.watched.discard(name)
+                with self.watched_lock:
+                    self.watched.discard(name)
 
 
 def make_server(host: str, port: int, token: str, manager, catalog_root: Path,
                 dist_dir: Path, *, kernel_cli=None, kernel_root=None,
                 watch_once=None) -> _Server:
-    if kernel_cli is None:
-        kernel_cli = _default_kernel_cli
     if kernel_root is None:
         kernel_root = os.getcwd()
+    if kernel_cli is None:
+        def kernel_cli(argv: list[str]) -> tuple[int, str]:
+            return _default_kernel_cli(argv, cwd=kernel_root)
     if watch_once is None:
         watch_once = _default_watch_once
 
@@ -203,7 +209,7 @@ def make_server(host: str, port: int, token: str, manager, catalog_root: Path,
             name = (query.get("name") or [""])[0]
             if not name or not KERNEL_NAME.match(name):
                 return self._json(400, {"error": "name is required and must match [A-Za-z0-9][A-Za-z0-9_-]*"})
-            code, text = kernel_cli(["board", "--root", os.getcwd(), "--name", name])
+            code, text = kernel_cli(["board", "--root", str(kernel_root), "--name", name])
             if code != 0:
                 return self._json(400, {"error": text})
             return self._json(200, {"text": text})
@@ -220,6 +226,8 @@ def make_server(host: str, port: int, token: str, manager, catalog_root: Path,
                 return self._json(200, {"deliveries": []})
             if not delivery_root.is_dir():
                 return self._json(200, {"deliveries": rows})
+            with self.server.watched_lock:
+                watched_names = set(self.server.watched)
             for child in delivery_root.iterdir():
                 if not child.is_dir():
                     continue
@@ -264,7 +272,7 @@ def make_server(host: str, port: int, token: str, manager, catalog_root: Path,
                         "pr_state": pr.get("state") if isinstance(pr.get("state"), str) else "",
                         "board": guild_kernel.board_line(delivery),
                         "steps": _delivery_steps(delivery),
-                        "watching": child.name in self.server.watched,
+                        "watching": child.name in watched_names,
                     }
                 )
             rows.sort(key=lambda row: row["name"])
@@ -277,7 +285,8 @@ def make_server(host: str, port: int, token: str, manager, catalog_root: Path,
                 return self._json(400, {"error": "invalid name"})
             enabled = body.get("enabled")
             if enabled is False:
-                self.server.watched.discard(name)
+                with self.server.watched_lock:
+                    self.server.watched.discard(name)
                 return self._json(200, {"ok": True, "watching": False})
             if enabled is not True:
                 return self._json(400, {"error": "enabled must be true or false"})
@@ -318,11 +327,12 @@ def make_server(host: str, port: int, token: str, manager, catalog_root: Path,
                 int(pr.get("number"))
             except (TypeError, ValueError):
                 return self._json(400, {"error": "delivery is not watchable"})
-            self.server.watched.add(name)
+            with self.server.watched_lock:
+                self.server.watched.add(name)
             return self._json(200, {"ok": True, "watching": True})
 
         def _kernel_ingest(self, body: dict):
-            # Ignore any client-supplied root — cwd is the only allowed root.
+            # Ignore any client-supplied root — kernel_root is the only allowed root.
             name = body.get("name") or ""
             stage = body.get("stage") or ""
             kind = body.get("kind") or ""
@@ -334,7 +344,7 @@ def make_server(host: str, port: int, token: str, manager, catalog_root: Path,
                 return self._json(400, {"error": "kind must be check or review"})
             argv = [
                 "ingest",
-                "--root", os.getcwd(),
+                "--root", str(kernel_root),
                 "--name", name,
                 "--kind", kind,
             ]
@@ -495,4 +505,5 @@ def make_server(host: str, port: int, token: str, manager, catalog_root: Path,
     httpd.kernel_root = kernel_root
     httpd.watch_once = watch_once
     httpd.watched = set()
+    httpd.watched_lock = threading.Lock()
     return httpd

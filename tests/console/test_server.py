@@ -736,5 +736,57 @@ class TestServerBind(unittest.TestCase):
                 httpd.server_close()
 
 
+class TestKernelRootAndPackResolution(unittest.TestCase):
+    def test_board_and_ingest_forward_configured_kernel_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "laravel-app"
+            dist = pathlib.Path(tmp) / "dist"
+            root.mkdir()
+            dist.mkdir()
+            (dist / "index.html").write_text("<h1>console</h1>", encoding="utf-8")
+            calls = []
+
+            def kernel_cli(argv):
+                calls.append(list(argv))
+                return (0, "ok")
+
+            httpd = server.make_server(
+                "127.0.0.1", 0, TOKEN, FakeManager(), REPO, dist,
+                kernel_cli=kernel_cli, kernel_root=root,
+            )
+            port = httpd.server_address[1]
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/api/kernel/board?name=tag")
+                req.add_header("X-Guild-Token", TOKEN)
+                urllib.request.urlopen(req, timeout=5).read()
+
+                post = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/kernel/ingest",
+                    data=json.dumps({"name": "tag", "kind": "check", "check": "pint"}).encode(),
+                    method="POST",
+                )
+                post.add_header("Content-Type", "application/json")
+                post.add_header("X-Guild-Token", TOKEN)
+                urllib.request.urlopen(post, timeout=5).read()
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+            self.assertEqual(calls[0][calls[0].index("--root") + 1], str(root))
+            self.assertEqual(calls[1][calls[1].index("--root") + 1], str(root))
+
+    def test_default_kernel_cli_resolves_pack_script_from_external_cwd(self):
+        with tempfile.TemporaryDirectory() as external:
+            code, output = server._default_kernel_cli(["--help"], cwd=external)
+            self.assertEqual(code, 0, output)
+            self.assertIn("usage: guild", output)
+
+    def test_serve_passes_kernel_root_to_make_server(self):
+        source = (REPO / "scripts" / "console" / "serve.py").read_text(encoding="utf-8")
+        self.assertIn("kernel_root=ROOT", source)
+
+
 if __name__ == "__main__":
     unittest.main()
