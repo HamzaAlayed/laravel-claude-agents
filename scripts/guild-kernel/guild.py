@@ -18,9 +18,23 @@ import memory_store  # noqa: E402
 
 
 class ProcessRunner:
+    def _resolve_argv(self, cwd, argv):
+        cmd = list(argv)
+        if (
+            len(cmd) >= 2
+            and cmd[0] == "python3"
+            and cmd[1] == "scripts/outcome-benchmark.py"
+            and not (pathlib.Path(cwd) / cmd[1]).is_file()
+        ):
+            pack_script = HERE.parent / "outcome-benchmark.py"
+            if pack_script.is_file():
+                cmd[1] = str(pack_script)
+        return cmd
+
     def run(self, cwd, argv):
         if not isinstance(argv, (list, tuple)) or not argv:
             raise TypeError("verification runner requires a nonempty argument array")
+        argv = self._resolve_argv(cwd, argv)
         completed = subprocess.run(list(argv), cwd=cwd, shell=False)
         return completed.returncode
 

@@ -64,14 +64,23 @@ ANSWER_TIMEOUT = 5.0
 HARNESS_PATH = Path(__file__).resolve().parents[2] / "config" / "agent-harness.json"
 
 
-def _load_budget_policy() -> tuple[dict, dict, dict]:
-    """Load the release-owned budget and pricing policy; fail closed on malformed installs."""
+def _load_budget_policy() -> tuple[dict, dict]:
+    """Load the release-owned budget policy; fail closed on malformed installs."""
     try:
         registry = json.loads(HARNESS_PATH.read_text(encoding="utf-8"))
         budgets = registry["shared"]["budgets"]
         defaults = budgets["defaults"]
         ceilings = budgets["hardCeilings"]
-        pricing = budgets["pricing"]
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"invalid agent harness registry at {HARNESS_PATH}: {exc}") from exc
+    return dict(defaults), dict(ceilings)
+
+
+def _load_pricing_policy() -> dict:
+    """Load the release-owned pricing table from the shared harness registry."""
+    try:
+        registry = json.loads(HARNESS_PATH.read_text(encoding="utf-8"))
+        pricing = registry["shared"]["budgets"]["pricing"]
         models = {
             str(alias): (float(rates["input"]), float(rates["output"]))
             for alias, rates in pricing["models"].items()
@@ -86,19 +95,16 @@ def _load_budget_policy() -> tuple[dict, dict, dict]:
         raise RuntimeError(f"invalid agent harness registry at {HARNESS_PATH}: {exc}") from exc
     if not models:
         raise RuntimeError(f"invalid agent harness registry at {HARNESS_PATH}: empty pricing.models")
-    return (
-        dict(defaults),
-        dict(ceilings),
-        {
-            "models": models,
-            "unknown": unknown,
-            "cache_read": cache_read,
-            "cache_write": cache_write,
-        },
-    )
+    return {
+        "models": models,
+        "unknown": unknown,
+        "cache_read": cache_read,
+        "cache_write": cache_write,
+    }
 
 
-DEFAULT_BUDGET, HARD_BUDGET_CEILINGS, _PRICING_POLICY = _load_budget_policy()
+DEFAULT_BUDGET, HARD_BUDGET_CEILINGS = _load_budget_policy()
+_PRICING_POLICY = _load_pricing_policy()
 DEFAULT_RETENTION_DAYS = 14
 DEFAULT_MAX_RUNS = 100
 DEFAULT_MAX_TRACE_BYTES = 25 * 1024 * 1024

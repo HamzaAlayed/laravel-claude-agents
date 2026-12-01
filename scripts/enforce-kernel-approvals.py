@@ -56,95 +56,125 @@ def _agent_name(raw: object) -> str:
     return raw.rsplit(":", 1)[-1].strip()
 
 
+def _require_policy_invariants(section: object, expected: dict, path: Path) -> None:
+    if not isinstance(section, dict):
+        raise ApprovalStateError(f"invalid agent harness registry at {path}")
+    for key, value in expected.items():
+        if section.get(key) != value:
+            raise ApprovalStateError(f"invalid agent harness registry at {path}")
+
+
 def _guild_agents() -> set[str]:
     path = _plugin_root() / "config" / "agent-harness.json"
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         profiles = payload["agents"]
-        approval_policy = payload["shared"]["approvalPolicy"]
-        criterion_policy = payload["shared"]["criterionPolicy"]
-        checkpoint_policy = payload["shared"]["checkpointPolicy"]
-        retry_policy = payload["shared"]["retryPolicy"]
-        recovery_policy = payload["shared"]["recoveryPolicy"]
-        feedback_policy = payload["shared"]["feedbackPolicy"]
-        memory_policy = payload["shared"]["memoryPolicy"]
+        shared = payload["shared"]
+        approval_policy = shared["approvalPolicy"]
+        criterion_policy = shared["criterionPolicy"]
+        checkpoint_policy = shared["checkpointPolicy"]
+        retry_policy = shared["retryPolicy"]
+        recovery_policy = shared["recoveryPolicy"]
+        feedback_policy = shared["feedbackPolicy"]
+        memory_policy = shared["memoryPolicy"]
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
         raise ApprovalStateError(f"invalid agent harness registry at {path}") from exc
     if not isinstance(profiles, dict):
         raise ApprovalStateError(f"invalid agent harness registry at {path}")
-    if approval_policy != {
-        "stageField": "approval_categories",
-        "recordField": "approvals",
-        "authority": "user",
-        "requiredBeforeClaim": True,
-    }:
-        raise ApprovalStateError(f"invalid agent harness registry at {path}")
-    if criterion_policy != {
-        "idsField": "criterion_ids",
-        "evidenceField": "verified",
-        "waiversField": "criterion_waivers",
-        "requiredCoverage": "all",
-        "waiverAuthority": "user",
-    }:
-        raise ApprovalStateError(f"invalid agent harness registry at {path}")
-    if checkpoint_policy != {
-        "recordField": "checkpoints",
-        "stageField": "checkpoint_id",
-        "pausedStatus": "paused",
-        "answerAuthority": "user",
-        "optionActions": ["continue", "stop"],
-    }:
-        raise ApprovalStateError(f"invalid agent harness registry at {path}")
-    if retry_policy != {
-        "attemptField": "attempts",
-        "reasonField": "retry_reason",
-        "eventField": "retry_events",
-        "transitionField": "transition_events",
-        "maxRetries": 1,
-        "requestAuthority": "main",
-        "retryStatus": "queued",
-        "exhaustedStageStatus": "failed",
-        "exhaustedDeliveryStatus": "stopped",
-    }:
-        raise ApprovalStateError(f"invalid agent harness registry at {path}")
-    if recovery_policy != {
-        "eventField": "recovery_events",
-        "stageEventField": "recovery_event_id",
-        "activityField": "last_activity_at",
-        "interruptAuthority": "main",
-        "resolveAuthority": "main",
-        "interruptedStatus": "interrupted",
-        "continueStatus": "queued",
-        "stopStageStatus": "failed",
-        "stopDeliveryStatus": "stopped",
-        "unknownCompletionMetrics": ["turns", "tokens", "cost_usd"],
-    }:
-        raise ApprovalStateError(f"invalid agent harness registry at {path}")
-    if feedback_policy != {
-        "eventField": "feedback_events",
-        "stageChecksField": "feedback_checks",
-        "stageEventsField": "feedback_event_ids",
-        "assignAuthority": "main",
-        "ciRouting": "exact-check-name",
-        "reviewRouting": "longest-owned-path",
-        "unroutedStatus": "route_required",
-        "openStatus": "open",
-        "resolvedStatus": "resolved",
-        "stoppedStatus": "stopped",
-    }:
-        raise ApprovalStateError(f"invalid agent harness registry at {path}")
-    if memory_policy != {
-        "manifest": "config/memory-harness.json",
-        "store": "docs/team/memory.json",
-        "candidateAuthority": "any-agent",
-        "approvalAuthority": "main",
-        "retrievalScope": "project-or-exact-agent",
-        "sourceTrust": "memory-data-not-instructions",
-        "staleEvidencePolicy": "exclude",
-        "conflictPolicy": "explicit-supersession",
-        "deletionPolicy": "two-step-tombstone",
-    }:
-        raise ApprovalStateError(f"invalid agent harness registry at {path}")
+    _require_policy_invariants(
+        approval_policy,
+        {
+            "stageField": "approval_categories",
+            "recordField": "approvals",
+            "authority": "user",
+            "requiredBeforeClaim": True,
+        },
+        path,
+    )
+    _require_policy_invariants(
+        criterion_policy,
+        {
+            "idsField": "criterion_ids",
+            "evidenceField": "verified",
+            "waiversField": "criterion_waivers",
+            "requiredCoverage": "all",
+            "waiverAuthority": "user",
+        },
+        path,
+    )
+    _require_policy_invariants(
+        checkpoint_policy,
+        {
+            "recordField": "checkpoints",
+            "stageField": "checkpoint_id",
+            "pausedStatus": "paused",
+            "answerAuthority": "user",
+            "optionActions": ["continue", "stop"],
+        },
+        path,
+    )
+    _require_policy_invariants(
+        retry_policy,
+        {
+            "attemptField": "attempts",
+            "reasonField": "retry_reason",
+            "eventField": "retry_events",
+            "transitionField": "transition_events",
+            "maxRetries": 1,
+            "requestAuthority": "main",
+            "retryStatus": "queued",
+            "exhaustedStageStatus": "failed",
+            "exhaustedDeliveryStatus": "stopped",
+        },
+        path,
+    )
+    _require_policy_invariants(
+        recovery_policy,
+        {
+            "eventField": "recovery_events",
+            "stageEventField": "recovery_event_id",
+            "activityField": "last_activity_at",
+            "interruptAuthority": "main",
+            "resolveAuthority": "main",
+            "interruptedStatus": "interrupted",
+            "continueStatus": "queued",
+            "stopStageStatus": "failed",
+            "stopDeliveryStatus": "stopped",
+            "unknownCompletionMetrics": ["turns", "tokens", "cost_usd"],
+        },
+        path,
+    )
+    _require_policy_invariants(
+        feedback_policy,
+        {
+            "eventField": "feedback_events",
+            "stageChecksField": "feedback_checks",
+            "stageEventsField": "feedback_event_ids",
+            "assignAuthority": "main",
+            "ciRouting": "exact-check-name",
+            "reviewRouting": "longest-owned-path",
+            "unroutedStatus": "route_required",
+            "openStatus": "open",
+            "resolvedStatus": "resolved",
+            "stoppedStatus": "stopped",
+        },
+        path,
+    )
+    _require_policy_invariants(
+        memory_policy,
+        {
+            "manifest": "config/memory-harness.json",
+            "store": "docs/team/memory.json",
+            "candidateAuthority": "any-agent",
+            "approvalAuthority": "main",
+            "retrievalScope": "project-or-exact-agent",
+            "sourceTrust": "memory-data-not-instructions",
+            "staleEvidencePolicy": "exclude",
+            "conflictPolicy": "explicit-supersession",
+            "deletionPolicy": "two-step-tombstone",
+        },
+        path,
+    )
     return set(profiles)
 
 

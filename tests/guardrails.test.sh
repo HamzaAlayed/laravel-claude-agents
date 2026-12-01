@@ -275,6 +275,22 @@ expect "tech-lead pint without --test blocks" "$BLOCK" \
 # shellcheck disable=SC2016 # literal \$user in the JSON fixture, not an expansion
 expect "tech-lead php arrow syntax no false positive" "$ALLOW" \
   "$(run_hook enforce-reviewer-readonly.sh '{"agent_type":"tech-lead","tool_input":{"command":"php -r \"echo \\$user->name;\""}}')"
+expect "tech-lead php file_put_contents blocks" "$BLOCK" \
+  "$(run_hook enforce-reviewer-readonly.sh '{"agent_type":"tech-lead","tool_input":{"command":"php -r \"file_put_contents(\\\"pwn.php\\\", \\\"x\\\");\""}}')"
+expect "security-engineer python3 open-write blocks" "$BLOCK" \
+  "$(run_hook enforce-reviewer-readonly.sh '{"agent_type":"security-engineer","tool_input":{"command":"python3 -c \"open(\\\"a.txt\\\", \\\"w\\\").write(\\\"x\\\")\""}}')"
+expect "security-engineer python3 read-only print allows" "$ALLOW" \
+  "$(run_hook enforce-reviewer-readonly.sh '{"agent_type":"security-engineer","tool_input":{"command":"python3 -c \"print(1 + 1)\""}}')"
+expect "performance-engineer dd of= file blocks" "$BLOCK" \
+  "$(run_hook enforce-reviewer-readonly.sh '{"agent_type":"performance-engineer","tool_input":{"command":"dd if=/dev/zero of=app/out.bin bs=1 count=1"}}')"
+expect "tech-lead rsync blocks" "$BLOCK" \
+  "$(run_hook enforce-reviewer-readonly.sh '{"agent_type":"tech-lead","tool_input":{"command":"rsync -a /tmp/a app/"}}')"
+expect "tech-lead patch blocks" "$BLOCK" \
+  "$(run_hook enforce-reviewer-readonly.sh '{"agent_type":"tech-lead","tool_input":{"command":"patch -p1 < /tmp/fix.patch"}}')"
+expect "security-engineer curl -o file blocks" "$BLOCK" \
+  "$(run_hook enforce-reviewer-readonly.sh '{"agent_type":"security-engineer","tool_input":{"command":"curl -s -o app/out.php https://example.com"}}')"
+expect "security-engineer curl -o /dev/null allows" "$ALLOW" \
+  "$(run_hook enforce-reviewer-readonly.sh '{"agent_type":"security-engineer","tool_input":{"command":"curl -s -o /dev/null -w \"%{http_code}\" https://example.com"}}')"
 expect "tech-lead stderr redirect to /dev/null allows" "$ALLOW" \
   "$(run_hook enforce-reviewer-readonly.sh '{"agent_type":"tech-lead","tool_input":{"command":"./vendor/bin/phpstan analyse 2>/dev/null"}}')"
 expect "tech-lead 2>&1 dup allows" "$ALLOW" \
@@ -2058,6 +2074,10 @@ INSTALL_DEST="$(mktemp -d)"
 bash "$SCRIPT_DIR/install.sh" --no-claudemd "$INSTALL_DEST" >/dev/null
 expect "install dest contains scripts/guild-kernel/guild.py" "1" \
   "$([ -f "$INSTALL_DEST/scripts/guild-kernel/guild.py" ] && echo 1 || echo 0)"
+expect "install dest contains skills directory with SKILL.md files" "8" \
+  "$(find "$INSTALL_DEST/.claude/skills" -maxdepth 2 -type f -name 'SKILL.md' 2>/dev/null | wc -l | tr -d ' ')"
+expect "install dest contains delivery-templates stage-return stub" "1" \
+  "$([ -f "$INSTALL_DEST/.claude/skills/delivery-templates/stage-return.md" ] && echo 1 || echo 0)"
 expect "install dest contains scripts/outcome-benchmark.py" "1" \
   "$([ -f "$INSTALL_DEST/scripts/outcome-benchmark.py" ] && echo 1 || echo 0)"
 expect "install dest contains the outcome benchmark contract" "1" \
