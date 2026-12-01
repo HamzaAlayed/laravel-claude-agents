@@ -1,14 +1,115 @@
 from __future__ import annotations
 
-import json
 import hashlib
-import fcntl
+import json
 import pathlib
 import re
-import tempfile
-from contextlib import contextmanager
-from datetime import datetime, timezone
+import sys
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+
+_KERNEL_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _KERNEL_DIR not in sys.path:
+    sys.path.insert(0, _KERNEL_DIR)
+
+from kernel_observability import (  # noqa: E402
+    _aggregate_usage,
+    _append_observability_event,
+    _duration_ms,
+    _event_chain_errors,
+    _event_digest,
+    _observable_state,
+    _observable_state_hash,
+    _render_observability_events,
+    _stage_timings,
+    _write_observability_views,
+    record_eligibility_changes as _record_eligibility_changes_impl,
+    render_observability,
+)
+from kernel_sprints import (  # noqa: E402
+    Sprint,
+    _running_sprint,
+    attach_sprint as _attach_sprint_impl,
+    close_sprint as _close_sprint_impl,
+    load_sprint,
+    read_sprint_text as _read_sprint_text_impl,
+    remember_story as _remember_story_impl,
+    render_sprint_board as _render_sprint_board_impl,
+    resolve_sprint as _resolve_sprint,
+    running_sprints,
+    save_sprint,
+    sprint_blocked as _sprint_blocked_impl,
+    start_sprint as _start_sprint_impl,
+    wip_count as _wip_count_impl,
+    write_sprint_board as _write_sprint_board_impl,
+)
+from kernel_storage import (  # noqa: E402
+    PlanError,
+    ReportError,
+    _RESOURCE_ID,
+    _canonical_hash,
+    _delivery_dir,
+    _file_lock,
+    _now_utc,
+    _observability_path,
+    _observability_view_path,
+    _parse_utc_timestamp,
+    _path_is_within,
+    _paths_overlap,
+    _project_path,
+    _safe_identifier,
+    _sprint_dir,
+    _sprint_state_path,
+    _sprint_view_path,
+    _state_lock_path,
+    _state_path,
+    _write_text_atomic,
+)
+from kernel_usage import (  # noqa: E402
+    OBSERVABILITY_EVENT_TYPES,
+    OBSERVABILITY_FIELDS,
+    OBSERVABILITY_SCHEMA,
+    _BENCHMARK_POLICY,
+    _BUDGET_KEYS,
+    _BUDGET_POLICY,
+    _CHECKPOINT_POLICY,
+    _CONTEXT_POLICY,
+    _CRITERION_POLICY,
+    _EMPTY_USAGE,
+    _FEEDBACK_POLICY,
+    _LOOP_POLICY,
+    _OBSERVABILITY_POLICY,
+    _RECOVERY_POLICY,
+    _RECOVERY_SOURCES,
+    _RETRY_POLICY,
+    _RETRY_SOURCES,
+    _WORKER_EVENTS,
+    _active_seconds,
+    _agent_mutations,
+    _agent_profiles,
+    _harness_registry,
+    _normalize_budget,
+    _normalize_usage,
+    _repeated_tool_cycle,
+    _usage_budget_reason,
+    _validate_budgets,
+    tool_call_signature,
+    usage_cost,
+    usage_tokens,
+)
+from kernel_views import (  # noqa: E402
+    _BOARD_MARK,
+    format_board_line as _format_board_line_impl,
+    render_checkpoints,
+    render_close_text as _render_close_text_impl,
+    render_feedback,
+    render_graph,
+    render_loops,
+    render_recoveries,
+    render_retries,
+    render_transitions,
+    write_delivery_views as _write_delivery_views_impl,
+)
 
 _LABELS = ("STATUS", "DID", "VERIFIED", "NOT-CHECKED", "FLAGS", "NEXT")
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -49,154 +150,6 @@ _CRITERION_ID = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 _CHECKPOINT_ID = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 _TOOL_SIGNATURE = re.compile(r"^[0-9a-f]{64}$")
 _RETRY_EVENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_RESOURCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-OBSERVABILITY_SCHEMA = 1
-OBSERVABILITY_FIELDS = (
-    "schemaVersion",
-    "seq",
-    "eventId",
-    "type",
-    "at",
-    "traceId",
-    "spanId",
-    "parentSpanId",
-    "delivery",
-    "stage",
-    "actor",
-    "deliveryStatus",
-    "stageStatus",
-    "usage",
-    "stateHash",
-    "previousEventHash",
-    "eventHash",
-)
-OBSERVABILITY_EVENT_TYPES = (
-    "delivery.planned",
-    "approval.granted",
-    "criterion.waived",
-    "checkpoint.opened",
-    "checkpoint.resolved",
-    "retry.requested",
-    "recovery.interrupted",
-    "recovery.resolved",
-    "budget.exceeded",
-    "loop.detected",
-    "tool.metered",
-    "usage.recorded",
-    "pr.recorded",
-    "feedback.recorded",
-    "stage.eligible",
-    "stage.ineligible",
-    "stage.claimed",
-    "stage.worker_started",
-    "stage.worker_finished",
-    "delivery.stopped",
-    "pair.assigned",
-    "stage.reported",
-    "state.synchronized",
-)
-_WORKER_EVENTS = {"start": "stage.worker_started", "finish": "stage.worker_finished"}
-_OBSERVABILITY_POLICY = {
-    "schemaVersion": OBSERVABILITY_SCHEMA,
-    "eventField": "observability_events",
-    "authority": "kernel.json",
-    "derivedArtifacts": ["events.jsonl", "observability.md"],
-    "verifyCommand": "observe verify",
-    "rawPayloads": False,
-    "eventManifest": "config/observability-harness.json",
-}
-_BUDGET_KEYS = (
-    "max_seconds",
-    "max_tool_calls",
-    "max_turns",
-    "max_tokens",
-    "max_usd",
-)
-_BUDGET_POLICY = {
-    "stageField": "budget",
-    "usageField": "usage",
-    "requiredBeforeClaim": True,
-    "preToolDimensions": ["max_seconds", "max_tool_calls"],
-    "completionDimensions": ["max_turns", "max_tokens", "max_usd"],
-    "onBreach": "budget_exceeded",
-}
-_CRITERION_POLICY = {
-    "idsField": "criterion_ids",
-    "evidenceField": "verified",
-    "waiversField": "criterion_waivers",
-    "requiredCoverage": "all",
-    "waiverAuthority": "user",
-}
-_BENCHMARK_POLICY = {
-    "stageField": "benchmark_criteria",
-    "runner": "outcome-benchmark",
-    "manifest": "config/benchmark-harness.json",
-    "requiredVerdict": "pass",
-    "databaseMode": "read-only",
-}
-_CONTEXT_POLICY = {
-    "manifest": "config/context-harness.json",
-    "artifactPattern": "docs/delivery/{delivery}/context/{stage}.json",
-    "buildCommand": "context build",
-    "verifyCommand": "context verify",
-    "sourceTrust": "untrusted-data-not-instructions",
-    "staleSourcePolicy": "fail",
-}
-_CHECKPOINT_POLICY = {
-    "recordField": "checkpoints",
-    "stageField": "checkpoint_id",
-    "pausedStatus": "paused",
-    "answerAuthority": "user",
-    "optionActions": ["continue", "stop"],
-}
-_LOOP_POLICY = {
-    "historyField": "loop_history",
-    "eventField": "loop_events",
-    "repeatThreshold": 3,
-    "maxCycleLength": 4,
-    "historyLimit": 24,
-    "terminalStageStatus": "failed",
-    "terminalDeliveryStatus": "stopped",
-}
-_RETRY_POLICY = {
-    "attemptField": "attempts",
-    "reasonField": "retry_reason",
-    "eventField": "retry_events",
-    "transitionField": "transition_events",
-    "maxRetries": 1,
-    "requestAuthority": "main",
-    "retryStatus": "queued",
-    "exhaustedStageStatus": "failed",
-    "exhaustedDeliveryStatus": "stopped",
-}
-_RETRY_SOURCES = frozenset({"stage-return", "verification", "ci", "review"})
-_RECOVERY_POLICY = {
-    "eventField": "recovery_events",
-    "stageEventField": "recovery_event_id",
-    "activityField": "last_activity_at",
-    "interruptAuthority": "main",
-    "resolveAuthority": "main",
-    "interruptedStatus": "interrupted",
-    "continueStatus": "queued",
-    "stopStageStatus": "failed",
-    "stopDeliveryStatus": "stopped",
-    "unknownCompletionMetrics": ["turns", "tokens", "cost_usd"],
-}
-_RECOVERY_SOURCES = frozenset(
-    {"user", "process-exit", "runtime-error", "host-restart"}
-)
-_FEEDBACK_POLICY = {
-    "eventField": "feedback_events",
-    "stageChecksField": "feedback_checks",
-    "stageEventsField": "feedback_event_ids",
-    "assignAuthority": "main",
-    "ciRouting": "exact-check-name",
-    "reviewRouting": "longest-owned-path",
-    "unroutedStatus": "route_required",
-    "openStatus": "open",
-    "resolvedStatus": "resolved",
-    "stoppedStatus": "stopped",
-}
 _STAGE_TRANSITIONS = {
     "queued": frozenset({"running", "paused"}),
     "running": frozenset(
@@ -208,23 +161,6 @@ _STAGE_TRANSITIONS = {
     "failed": frozenset(),
     "budget_exceeded": frozenset(),
     "skipped": frozenset(),
-}
-_EMPTY_USAGE = {
-    "seconds": 0.0,
-    "tool_calls": 0,
-    "turns": 0,
-    "tokens": 0,
-    "cost_usd": 0.0,
-}
-_BOARD_MARK = {
-    "done": "✔",
-    "running": "▶",
-    "queued": "·",
-    "failed": "✖",
-    "paused": "⏸",
-    "interrupted": "⚠",
-    "budget_exceeded": "⛔",
-    "skipped": "·",
 }
 AGENTS = frozenset(
     {
@@ -248,14 +184,6 @@ AGENTS = frozenset(
         "ui-ux-designer",
     }
 )
-
-
-class ReportError(Exception):
-    pass
-
-
-class PlanError(Exception):
-    pass
 
 
 @dataclass
@@ -324,373 +252,12 @@ class Delivery:
     observability_events: list = field(default_factory=list)
 
 
-def _safe_identifier(value, label):
-    if not isinstance(value, str) or not _RESOURCE_ID.fullmatch(value):
-        raise PlanError(
-            f"{label} must start with a letter or number and contain only "
-            "letters, numbers, dot, underscore, or hyphen"
-        )
-    return value
-
-
-def _project_path(root, *parts, label="kernel path"):
-    """Return a project path only when its current symlink chain stays inside root."""
-    root = pathlib.Path(root).resolve()
-    candidate = root.joinpath(*parts)
-    resolved = candidate.resolve(strict=False)
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise PlanError(f"{label} escapes the project") from exc
-    return candidate
-
-
-def _delivery_dir(root, name):
-    name = _safe_identifier(name, "delivery name")
-    return _project_path(
-        root, "docs", "delivery", name, label="delivery path"
-    )
-
-
-def _state_path(root, name):
-    return _project_path(
-        root,
-        "docs",
-        "delivery",
-        _safe_identifier(name, "delivery name"),
-        "kernel.json",
-        label="delivery path",
-    )
-
-
-def _state_lock_path(root, name):
-    return _project_path(
-        root,
-        "docs",
-        "delivery",
-        _safe_identifier(name, "delivery name"),
-        "kernel.lock",
-        label="delivery lock path",
-    )
-
-
-def _observability_path(root, name):
-    return _project_path(
-        root,
-        "docs",
-        "delivery",
-        _safe_identifier(name, "delivery name"),
-        "events.jsonl",
-        label="observability event path",
-    )
-
-
-def _observability_view_path(root, name):
-    return _project_path(
-        root,
-        "docs",
-        "delivery",
-        _safe_identifier(name, "delivery name"),
-        "observability.md",
-        label="observability view path",
-    )
-
-
-@contextmanager
-def _file_lock(path):
-    path = pathlib.Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        yield
-
-
-def _write_text_atomic(path, text):
-    path = pathlib.Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            delete=False,
-        ) as handle:
-            handle.write(text)
-            temporary = pathlib.Path(handle.name)
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
-def _canonical_hash(value):
-    payload = json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def _observable_state(delivery):
-    payload = asdict(delivery)
-    payload.pop("observability_events", None)
-    return payload
-
-
-def _observable_state_hash(delivery):
-    return _canonical_hash(_observable_state(delivery))
-
-
-def _aggregate_usage(delivery):
-    usage = dict(_EMPTY_USAGE)
-    for stage in delivery.stages:
-        stage_usage = _normalize_usage(stage.usage)
-        for key in usage:
-            usage[key] += stage_usage[key]
-    usage["seconds"] = round(float(usage["seconds"]), 6)
-    usage["cost_usd"] = round(float(usage["cost_usd"]), 8)
-    return usage
-
-
-def _event_digest(event):
-    unsigned = dict(event)
-    unsigned.pop("eventHash", None)
-    return _canonical_hash(unsigned)
-
-
-def _event_chain_errors(events, delivery_name=""):
-    errors = []
-    previous = ""
-    if not isinstance(events, list):
-        return ["observability events must be a list"]
-    for index, event in enumerate(events, start=1):
-        if not isinstance(event, dict):
-            errors.append(f"event {index} is not an object")
-            continue
-        fields = set(OBSERVABILITY_FIELDS)
-        if event.get("type") in _WORKER_EVENTS.values():
-            fields.add("workerHash")
-            if not re.fullmatch(r"[0-9a-f]{64}", str(event.get("workerHash", ""))):
-                errors.append(f"event {index} worker hash is invalid")
-        if set(event) != fields:
-            errors.append(f"event {index} fields do not match schema")
-        if event.get("schemaVersion") != OBSERVABILITY_SCHEMA:
-            errors.append(f"event {index} schema version is invalid")
-        if event.get("seq") != index:
-            errors.append(f"event {index} sequence is invalid")
-        if delivery_name and event.get("delivery") != delivery_name:
-            errors.append(f"event {index} delivery is invalid")
-        if event.get("eventId") != f"{event.get('delivery')}:{index}":
-            errors.append(f"event {index} id is invalid")
-        if event.get("traceId") != f"delivery:{event.get('delivery')}":
-            errors.append(f"event {index} trace id is invalid")
-        if event.get("spanId") != f"{event.get('delivery')}:{index:06d}":
-            errors.append(f"event {index} span id is invalid")
-        stage_id = event.get("stage")
-        expected_parent = f"stage:{stage_id}" if stage_id else ""
-        if event.get("parentSpanId") != expected_parent:
-            errors.append(f"event {index} parent span id is invalid")
-        if not isinstance(event.get("actor"), str) or not event.get("actor"):
-            errors.append(f"event {index} actor is invalid")
-        try:
-            at = datetime.fromisoformat(event.get("at", ""))
-        except (TypeError, ValueError):
-            errors.append(f"event {index} timestamp is invalid")
-        else:
-            if at.tzinfo is None:
-                errors.append(f"event {index} timestamp lacks a timezone")
-        try:
-            if not isinstance(event.get("usage"), dict):
-                raise PlanError("event usage must be an object")
-            _normalize_usage(event["usage"])
-        except PlanError:
-            errors.append(f"event {index} usage is invalid")
-        state_hash = event.get("stateHash")
-        if (
-            not isinstance(state_hash, str)
-            or not re.fullmatch(r"[0-9a-f]{64}", state_hash)
-        ):
-            errors.append(f"event {index} state hash is invalid")
-        if event.get("type") not in OBSERVABILITY_EVENT_TYPES:
-            errors.append(f"event {index} type is invalid")
-        if event.get("previousEventHash") != previous:
-            errors.append(f"event {index} previous hash is invalid")
-        if event.get("eventHash") != _event_digest(event):
-            errors.append(f"event {index} hash is invalid")
-        previous = event.get("eventHash", "")
-    return errors
-
-
-def _append_observability_event(
-    delivery, event_type, *, stage_id="", actor="kernel", at=None, worker_hash=""
-):
-    if event_type not in OBSERVABILITY_EVENT_TYPES:
-        raise PlanError(f"unknown observability event type: {event_type}")
-    stage = next((item for item in delivery.stages if item.id == stage_id), None)
-    if stage_id and stage is None:
-        raise PlanError(f"observability stage {stage_id} is missing")
-    seq = len(delivery.observability_events) + 1
-    event = {
-        "schemaVersion": OBSERVABILITY_SCHEMA,
-        "seq": seq,
-        "eventId": f"{delivery.name}:{seq}",
-        "type": event_type,
-        "at": (at or _now_utc()).isoformat(timespec="microseconds"),
-        "traceId": f"delivery:{delivery.name}",
-        "spanId": f"{delivery.name}:{seq:06d}",
-        "parentSpanId": f"stage:{stage_id}" if stage_id else "",
-        "delivery": delivery.name,
-        "stage": stage_id,
-        "actor": str(actor or "kernel"),
-        "deliveryStatus": delivery.status,
-        "stageStatus": stage.status if stage is not None else "",
-        "usage": _aggregate_usage(delivery),
-        "stateHash": _observable_state_hash(delivery),
-        "previousEventHash": (
-            delivery.observability_events[-1]["eventHash"]
-            if delivery.observability_events
-            else ""
-        ),
-        "eventHash": "",
-    }
-    if worker_hash:
-        event["workerHash"] = worker_hash
-    event["eventHash"] = _event_digest(event)
-    delivery.observability_events.append(event)
-    return event
-
-
 def _record_eligibility_changes(delivery, at):
-    eligible_ids = (
-        {stage.id for stage in _eligible_stages(delivery)}
-        if _dispatch_allowed(delivery) else set()
-    )
-    previous = {}
-    for event in delivery.observability_events:
-        if event["type"] in {"stage.eligible", "stage.ineligible", "stage.claimed"}:
-            previous[event["stage"]] = event["type"] == "stage.eligible"
-    for stage in delivery.stages:
-        eligible = stage.id in eligible_ids
-        if eligible != previous.get(stage.id, False):
-            kind = "stage.eligible" if eligible else "stage.ineligible"
-            _append_observability_event(delivery, kind, stage_id=stage.id, at=at)
-
-
-def _duration_ms(start, end):
-    if start is None or end is None:
-        return None
-    elapsed = (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
-    return round(elapsed * 1000, 3) if elapsed >= 0 else None
-
-
-def _stage_timings(delivery):
-    rows = []
-    pending = {}
-    active = {}
-    checkpoints = {}
-    attempts = {}
-    for event in delivery.observability_events:
-        stage, kind, at = event["stage"], event["type"], event["at"]
-        if kind in {"stage.eligible", "stage.ineligible", "checkpoint.opened",
-                    "checkpoint.resolved", "stage.claimed"}:
-            row = pending.setdefault(stage, {
-                "stage": stage, "attempt": attempts.get(stage, 0) + 1,
-                "eligibleAt": None, "claimedAt": None, "startedAt": None,
-                "finishedAt": None, "verifiedAt": None, "checkpointWaitMs": 0,
-            })
-            if kind == "stage.eligible":
-                row["eligibleAt"] = at
-            elif kind == "stage.ineligible":
-                row["eligibleAt"] = None
-            elif kind == "checkpoint.opened":
-                checkpoints[stage] = at
-            elif kind == "checkpoint.resolved":
-                wait = _duration_ms(checkpoints.pop(stage, None), at)
-                if wait is not None:
-                    row["checkpointWaitMs"] += wait
-            else:
-                row["claimedAt"] = at
-                attempts[stage] = row["attempt"]
-                active[stage] = pending.pop(stage)
-                rows.append(row)
-        elif stage in active:
-            row = active[stage]
-            if kind == "stage.worker_started":
-                row["startedAt"] = at
-            elif kind == "stage.worker_finished":
-                row["finishedAt"] = at
-            elif kind == "stage.reported" and event["stageStatus"] == "done":
-                row["verifiedAt"] = at
-    rows.extend(row for stage, row in pending.items()
-                if row["eligibleAt"] or row["checkpointWaitMs"] or stage in checkpoints)
-    for row in rows:
-        row["eligibleToClaimMs"] = _duration_ms(row["eligibleAt"], row["claimedAt"])
-        row["claimToStartMs"] = _duration_ms(row["claimedAt"], row["startedAt"])
-        row["executionMs"] = _duration_ms(row["startedAt"], row["finishedAt"])
-        row["returnToVerifiedMs"] = _duration_ms(row["finishedAt"], row["verifiedAt"])
-    return rows
-
-
-def _render_observability_events(events):
-    return "".join(
-        json.dumps(event, sort_keys=True, separators=(",", ":")) + "\n"
-        for event in events
-    )
-
-
-def render_observability(delivery):
-    events = delivery.observability_events
-    counts = {}
-    for event in events:
-        counts[event["type"]] = counts.get(event["type"], 0) + 1
-    usage = _aggregate_usage(delivery)
-    lines = [
-        "# Delivery observability",
-        "",
-        f"- Trace: `delivery:{delivery.name}`",
-        f"- Schema: {OBSERVABILITY_SCHEMA}",
-        f"- Events: {len(events)}",
-        f"- Delivery status: `{delivery.status}`",
-        f"- Latest state hash: `{events[-1]['stateHash'] if events else 'unavailable'}`",
-        "- Usage: "
-        f"{usage['seconds']}s, {usage['tool_calls']} tools, {usage['turns']} turns, "
-        f"{usage['tokens']} tokens, ${usage['cost_usd']:.8f}",
-        "",
-        "## Event counts",
-        "",
-    ]
-    if counts:
-        for event_type in sorted(counts):
-            lines.append(f"- `{event_type}`: {counts[event_type]}")
-    else:
-        lines.append("- none")
-    lines.extend(["", "## Stage status", ""])
-    for stage in delivery.stages:
-        lines.append(f"- `{stage.id}` ({stage.agent}): `{stage.status}`")
-    if any(kind in counts for kind in ("stage.eligible", *_WORKER_EVENTS.values())):
-        lines.extend([
-            "", "## Stage timing (ms)", "",
-            "| Stage | Attempt | Eligible to claim | Claim to start | Worker execution | Return to verified | Resolved checkpoint wait |",
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
-        ])
-        columns = ("stage", "attempt", "eligibleToClaimMs", "claimToStartMs",
-                   "executionMs", "returnToVerifiedMs", "checkpointWaitMs")
-        for row in _stage_timings(delivery):
-            cells = [str(row[key]) if row[key] is not None else "—" for key in columns]
-            lines.append("| " + " | ".join(cells) + " |")
-    lines.append("")
-    return "\n".join(lines)
-
-
-def _write_observability_views(root, delivery):
-    _write_text_atomic(
-        _observability_path(root, delivery.name),
-        _render_observability_events(delivery.observability_events),
-    )
-    _write_text_atomic(
-        _observability_view_path(root, delivery.name),
-        render_observability(delivery),
+    return _record_eligibility_changes_impl(
+        delivery,
+        at,
+        eligible_stages_fn=_eligible_stages,
+        dispatch_allowed_fn=_dispatch_allowed,
     )
 
 
@@ -1050,269 +617,30 @@ def _approved_rules(root, stages):
 
 
 def board_line(delivery):
-    header = (
-        f"{len(delivery.stages)} stages · cap: {delivery.cap} spawns · "
-        f"done when: {delivery.done_when}"
+    return _format_board_line_impl(
+        delivery,
+        pending_approvals_fn=_pending_approvals,
+        criterion_rows_fn=criterion_rows_for_stage,
     )
-    lanes = []
-    for stage in delivery.stages:
-        pending = _pending_approvals(stage)
-        mark = "⏸" if stage.status == "queued" and pending else _BOARD_MARK.get(stage.status, "·")
-        label = f"pair:{stage.pair}" if stage.awaiting_pair and stage.pair else stage.agent
-        if pending:
-            label += f" approval:{','.join(pending)}"
-        if stage.budget_exceeded_reason:
-            label += f" budget:{stage.budget_exceeded_reason}"
-        if stage.checkpoint_id:
-            label += f" checkpoint:{stage.checkpoint_id}"
-        if stage.loop_detected_reason:
-            label += f" loop:{stage.loop_detected_reason}"
-        if stage.retry_reason:
-            label += f" retry:{stage.retry_source} attempt:{stage.attempts + (stage.status == 'queued')}"
-        if stage.recovery_reason:
-            label += (
-                f" recovery:{stage.recovery_source} "
-                f"attempt:{stage.attempts + (stage.status == 'queued')}"
-            )
-        open_feedback = sum(
-            1
-            for event in delivery.feedback_events
-            if event.get("stage") == stage.id and event.get("status") == "open"
-        )
-        if open_feedback:
-            label += f" feedback:{open_feedback}"
-        matrix = ",".join(
-            f"{row['id']}:{row['mark']}" for row in criterion_rows_for_stage(stage)
-        )
-        label += f" criteria[{matrix}]"
-        lanes.append(f"{stage.id} {mark} {label}")
-    return " · ".join([header, *lanes]) if lanes else header
 
 
 def render_close(delivery, *, verified="none", not_checked="none"):
-    issue_url = delivery.issue.get("url") or "none"
-    pr_url = delivery.pr.get("url") or "none"
-    return (
-        f"VERIFIED: {verified}\n"
-        f"NOT-CHECKED: {not_checked}\n"
-        f"STATUS: {delivery.status}\n"
-        f"BOARD: {board_line(delivery)}\n"
-        f"ISSUE: {issue_url}\n"
-        f"PR: {pr_url}\n"
+    return _render_close_text_impl(
+        delivery,
+        board_line_text=board_line(delivery),
+        verified=verified,
+        not_checked=not_checked,
     )
-
-
-def render_graph(delivery):
-    nodes = ", ".join(stage.agent for stage in delivery.stages)
-    by_id = {stage.id: stage for stage in delivery.stages}
-    edges = []
-    for stage in delivery.stages:
-        for dep in stage.depends_on:
-            upstream = by_id.get(dep)
-            if upstream:
-                edges.append(f"{upstream.agent} -> {stage.agent}")
-    levels = {}
-    remaining = list(delivery.stages)
-    while remaining:
-        progressed = False
-        for stage in list(remaining):
-            if all(dep in levels for dep in stage.depends_on):
-                levels[stage.id] = (
-                    max((levels[dep] for dep in stage.depends_on), default=-1) + 1
-                )
-                remaining.remove(stage)
-                progressed = True
-        if not progressed:
-            break
-    parallel = []
-    for level in sorted(set(levels.values())):
-        agents = [stage.agent for stage in delivery.stages if levels.get(stage.id) == level]
-        if len(agents) > 1:
-            parallel.append(" + ".join(agents))
-    return (
-        f"NODES: {nodes}\n"
-        f"EDGES: {', '.join(edges) if edges else 'none'}\n"
-        f"PARALLEL: {'; '.join(parallel) if parallel else 'none'}\n"
-        f"MAX-PARALLEL: {delivery.max_parallel}\n"
-        f"ON-FAIL: stop\n"
-    )
-
-
-def render_checkpoints(delivery):
-    lines = ["# Human checkpoints", ""]
-    if not delivery.checkpoints:
-        return "\n".join([*lines, "None.", ""])
-    for checkpoint in delivery.checkpoints:
-        lines.extend(
-            [
-                f"## {checkpoint['id']} — {checkpoint['status']}",
-                "",
-                f"- Stage: `{checkpoint['stage']}`",
-                f"- Question: {checkpoint['question']}",
-                f"- Risk: {checkpoint['risk']}",
-                f"- Opened: {checkpoint['opened_at']} by {checkpoint['opened_by']}",
-                "- Options:",
-            ]
-        )
-        for index, option in enumerate(checkpoint["options"], start=1):
-            recommended = " (recommended)" if option["id"] == checkpoint["recommended"] else ""
-            lines.append(
-                f"  {index}. `{option['id']}`{recommended} [{option['action']}] — "
-                f"{option['label']}"
-            )
-        answer = checkpoint.get("answer") or {}
-        if answer:
-            note = f" — {answer['note']}" if answer.get("note") else ""
-            lines.append(
-                f"- Answer: `{answer['option']}` by {answer['by']} at {answer['at']}{note}"
-            )
-        else:
-            lines.append("- Answer: pending")
-        lines.append("")
-    return "\n".join(lines)
-
-
-def render_loops(delivery):
-    lines = ["# Unproductive loops", ""]
-    if not delivery.loop_events:
-        return "\n".join([*lines, "None.", ""])
-    for event in delivery.loop_events:
-        tools = " → ".join(f"`{tool}`" for tool in event["tools"])
-        lines.extend(
-            [
-                f"## {event['stage']} — stopped",
-                "",
-                f"- Detected: {event['at']}",
-                f"- Pattern: {event['cycle_length']}-step cycle repeated "
-                f"{event['repeats']} times",
-                f"- Tools: {tools}",
-                f"- Fingerprint: `{event['fingerprint']}`",
-                "- Inputs: SHA-256 digests only; raw tool input is not persisted.",
-                "",
-            ]
-        )
-    return "\n".join(lines)
-
-
-def render_retries(delivery):
-    lines = ["# Stage retries", ""]
-    if not delivery.retry_events:
-        return "\n".join([*lines, "None.", ""])
-    for event in delivery.retry_events:
-        lines.extend(
-            [
-                f"## {event['stage']} — {event['action']}",
-                "",
-                f"- Event: `{event['event_id']}`",
-                f"- Source: `{event['source']}`",
-                f"- Attempt: {event['attempt']}",
-                f"- Requested: {event['at']} by {event['by']}",
-                f"- Reason: {event['reason']}",
-                "",
-            ]
-        )
-    return "\n".join(lines)
-
-
-def render_transitions(delivery):
-    lines = ["# Stage transitions", ""]
-    if not delivery.transition_events:
-        return "\n".join([*lines, "None.", ""])
-    for event in delivery.transition_events:
-        lines.append(
-            f"- {event['at']} `{event['stage']}`: `{event['from']}` → "
-            f"`{event['to']}` via `{event['source']}` by {event['by']} — "
-            f"{event['reason']}"
-        )
-    lines.append("")
-    return "\n".join(lines)
-
-
-def render_recoveries(delivery):
-    lines = ["# Interruption recovery", ""]
-    if not delivery.recovery_events:
-        return "\n".join([*lines, "None.", ""])
-    for event in delivery.recovery_events:
-        lines.extend(
-            [
-                f"## {event['stage']} — {event['status']}",
-                "",
-                f"- Event: `{event['event_id']}`",
-                f"- Source: `{event['source']}`",
-                f"- Attempt: {event['attempt']}",
-                f"- Last activity: {event['interrupted_at']}",
-                f"- Recorded: {event['recorded_at']} by {event['recorded_by']}",
-                f"- Accounted seconds: {event['accounted_seconds']}",
-                "- Unavailable completion metrics: "
-                + ", ".join(f"`{item}`" for item in event["unavailable_metrics"]),
-                f"- Reason: {event['reason']}",
-            ]
-        )
-        resolution = event.get("resolution") or {}
-        if resolution:
-            note = f" — {resolution['note']}" if resolution.get("note") else ""
-            lines.append(
-                f"- Resolution: `{resolution['action']}` by {resolution['by']} "
-                f"at {resolution['at']}{note}"
-            )
-        else:
-            lines.append(
-                "- Resolution: pending"
-                if event["status"] == "pending"
-                else "- Resolution: not applicable"
-            )
-        lines.append("")
-    return "\n".join(lines)
-
-
-def render_feedback(delivery):
-    lines = ["# PR and CI feedback", ""]
-    if not delivery.feedback_events:
-        return "\n".join([*lines, "None.", ""])
-    for event in delivery.feedback_events:
-        stage = event.get("stage") or "unrouted"
-        lines.extend(
-            [
-                f"## {event['kind']} `{event['external_id']}` — {event['status']}",
-                "",
-                f"- Event: `{event['event_id']}`",
-                f"- Stage: `{stage}`",
-                f"- First seen: {event['first_seen_at']}",
-                f"- Route: `{event.get('route', 'none')}`",
-                f"- Summary: {event['summary']}",
-            ]
-        )
-        if event.get("check"):
-            lines.append(f"- Check: `{event['check']}`")
-        if event.get("path"):
-            location = event["path"]
-            if event.get("line"):
-                location += f":{event['line']}"
-            lines.append(f"- Path: `{location}`")
-        if event.get("url"):
-            lines.append(f"- URL: {event['url']}")
-        if event.get("resolved_at"):
-            lines.append(
-                f"- Resolved: {event['resolved_at']} by {event['resolved_by']} "
-                f"on attempt {event['resolved_attempt']}"
-            )
-        lines.append("")
-    return "\n".join(lines)
 
 
 def write_views(root, delivery, *, verified="none", not_checked="none"):
-    folder = _delivery_dir(root, delivery.name)
-    folder.mkdir(parents=True, exist_ok=True)
-    _write_text_atomic(folder / "close.md",
-        render_close(delivery, verified=verified, not_checked=not_checked)
+    _write_delivery_views_impl(
+        root,
+        delivery,
+        close_text=render_close(
+            delivery, verified=verified, not_checked=not_checked
+        ),
     )
-    _write_text_atomic(folder / "graph.md", render_graph(delivery))
-    _write_text_atomic(folder / "checkpoints.md", render_checkpoints(delivery))
-    _write_text_atomic(folder / "loops.md", render_loops(delivery))
-    _write_text_atomic(folder / "retries.md", render_retries(delivery))
-    _write_text_atomic(folder / "transitions.md", render_transitions(delivery))
-    _write_text_atomic(folder / "recoveries.md", render_recoveries(delivery))
-    _write_text_atomic(folder / "feedback.md", render_feedback(delivery))
 
 
 def _has_criteria(stage):
@@ -1432,197 +760,6 @@ def _validate_criteria(stages):
         if stage.criterion_waivers:
             raise PlanError(f"new stage {stage.id} cannot start with criterion waivers")
         stage.criterion_contract = 2
-
-
-def _harness_registry():
-    path = pathlib.Path(__file__).resolve().parents[2] / "config" / "agent-harness.json"
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        profiles = payload["agents"]
-        shared = payload["shared"]
-        approval_policy = shared["approvalPolicy"]
-        budget_policy = shared["budgetPolicy"]
-        criterion_policy = shared["criterionPolicy"]
-        benchmark_policy = shared["benchmarkPolicy"]
-        context_policy = shared["contextPolicy"]
-        checkpoint_policy = shared["checkpointPolicy"]
-        loop_policy = shared["loopPolicy"]
-        feedback_policy = shared["feedbackPolicy"]
-        observability_policy = shared["observabilityPolicy"]
-        budgets = shared["budgets"]
-        if not isinstance(profiles, dict):
-            raise TypeError("agent profiles must be an object")
-        if approval_policy != {
-            "stageField": "approval_categories",
-            "recordField": "approvals",
-            "authority": "user",
-            "requiredBeforeClaim": True,
-        }:
-            raise TypeError("approval policy is invalid")
-        if budget_policy != _BUDGET_POLICY:
-            raise TypeError("budget policy is invalid")
-        if criterion_policy != _CRITERION_POLICY:
-            raise TypeError("criterion policy is invalid")
-        if benchmark_policy != _BENCHMARK_POLICY:
-            raise TypeError("benchmark policy is invalid")
-        if context_policy != _CONTEXT_POLICY:
-            raise TypeError("context policy is invalid")
-        if checkpoint_policy != _CHECKPOINT_POLICY:
-            raise TypeError("checkpoint policy is invalid")
-        if loop_policy != _LOOP_POLICY:
-            raise TypeError("loop policy is invalid")
-        if feedback_policy != _FEEDBACK_POLICY:
-            raise TypeError("feedback policy is invalid")
-        if observability_policy != _OBSERVABILITY_POLICY:
-            raise TypeError("observability policy is invalid")
-        defaults = budgets["defaults"]
-        ceilings = budgets["hardCeilings"]
-        if set(defaults) != set(_BUDGET_KEYS) or set(ceilings) != set(_BUDGET_KEYS):
-            raise TypeError("budget dimensions are invalid")
-        return payload
-    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
-        raise PlanError(f"cannot load agent harness policy from {path}") from exc
-
-
-def _agent_profiles():
-    return _harness_registry()["agents"]
-
-
-def _normalize_budget(value):
-    budgets = _harness_registry()["shared"]["budgets"]
-    defaults = budgets["defaults"]
-    ceilings = budgets["hardCeilings"]
-    if value in (None, {}):
-        value = {}
-    if not isinstance(value, dict) or set(value) - set(_BUDGET_KEYS):
-        raise PlanError(f"budget accepts only {', '.join(_BUDGET_KEYS)}")
-    normalized = dict(defaults)
-    for key, raw in value.items():
-        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
-            raise PlanError(f"budget {key} must be a positive number")
-        if key != "max_usd" and not isinstance(raw, int):
-            raise PlanError(f"budget {key} must be a positive integer")
-        if raw > ceilings[key]:
-            raise PlanError(
-                f"budget {key} exceeds hard ceiling {ceilings[key]}"
-            )
-        normalized[key] = raw
-    for key in _BUDGET_KEYS:
-        raw = normalized[key]
-        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
-            raise PlanError(f"invalid default budget {key}")
-        if raw > ceilings[key]:
-            raise PlanError(f"default budget {key} exceeds hard ceiling")
-        if key != "max_usd" and not isinstance(raw, int):
-            raise PlanError(f"default budget {key} must be an integer")
-    normalized["max_usd"] = float(normalized["max_usd"])
-    return normalized
-
-
-def _normalize_usage(value):
-    if value in (None, {}):
-        return dict(_EMPTY_USAGE)
-    if not isinstance(value, dict) or set(value) != set(_EMPTY_USAGE):
-        raise PlanError("stage usage has invalid dimensions")
-    normalized = {}
-    for key, raw in value.items():
-        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw < 0:
-            raise PlanError(f"stage usage {key} must be nonnegative")
-        if key in {"tool_calls", "turns", "tokens"} and not isinstance(raw, int):
-            raise PlanError(f"stage usage {key} must be an integer")
-        normalized[key] = float(raw) if key in {"seconds", "cost_usd"} else raw
-    return normalized
-
-
-def usage_tokens(usage):
-    if not isinstance(usage, dict):
-        raise PlanError("usage telemetry must be an object")
-    total = 0
-    for key in (
-        "input_tokens",
-        "output_tokens",
-        "cache_read_input_tokens",
-        "cache_creation_input_tokens",
-    ):
-        raw = usage.get(key, 0)
-        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw < 0:
-            raise PlanError(f"usage telemetry {key} must be nonnegative")
-        total += raw
-    return int(total)
-
-
-def usage_cost(usage, model):
-    registry = _harness_registry()
-    pricing = registry["shared"]["budgets"].get("pricing")
-    if not isinstance(pricing, dict):
-        raise PlanError("budget pricing policy is missing")
-    rates_by_model = pricing.get("models")
-    fallback = pricing.get("unknownModel")
-    if not isinstance(rates_by_model, dict) or not isinstance(fallback, dict):
-        raise PlanError("budget pricing policy is invalid")
-    model_name = str(model or "")
-    rates = None
-    # Prefer the longest match when one model ID prefixes another.
-    for alias in sorted(rates_by_model, key=len, reverse=True):
-        if (
-            model_name == alias
-            or model_name.startswith(alias + "-")
-            or model_name.startswith(alias + "[")
-        ):
-            rates = rates_by_model[alias]
-            break
-    rates = rates or fallback
-    try:
-        input_rate = float(rates["input"])
-        output_rate = float(rates["output"])
-        cache_read_multiplier = float(pricing["cacheReadMultiplier"])
-        cache_write_multiplier = float(pricing["cacheWriteMultiplier"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise PlanError("budget pricing policy is invalid") from exc
-    tokens = {}
-    for key in (
-        "input_tokens",
-        "output_tokens",
-        "cache_read_input_tokens",
-        "cache_creation_input_tokens",
-    ):
-        raw = usage.get(key, 0) if isinstance(usage, dict) else None
-        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw < 0:
-            raise PlanError(f"usage telemetry {key} must be nonnegative")
-        tokens[key] = float(raw)
-    return (
-        tokens["input_tokens"] * input_rate
-        + tokens["output_tokens"] * output_rate
-        + tokens["cache_read_input_tokens"] * input_rate * cache_read_multiplier
-        + tokens["cache_creation_input_tokens"]
-        * input_rate
-        * cache_write_multiplier
-    ) / 1_000_000
-
-
-def _validate_budgets(stages):
-    for stage in stages:
-        stage.budget = _normalize_budget(stage.budget)
-        stage.usage = _normalize_usage(stage.usage)
-        if (
-            stage.claimed_at
-            or stage.claim_usage
-            or stage.budget_events
-            or stage.budget_exceeded_reason
-            or stage.loop_history
-            or stage.loop_detected_reason
-        ):
-            raise PlanError(f"new stage {stage.id} cannot start with runtime state")
-
-
-def _agent_mutations():
-    try:
-        return {
-            name: profile["mutation"]
-            for name, profile in _agent_profiles().items()
-        }
-    except (KeyError, TypeError) as exc:
-        raise PlanError("cannot load agent mutation policy") from exc
 
 
 def _validate_approval_categories(stages):
@@ -2040,10 +1177,6 @@ def resolve_checkpoint(
         )
         write_views(root, delivery, not_checked=delivery.done_when or "none")
         return checkpoint
-
-
-def _now_utc():
-    return datetime.now(timezone.utc)
 
 
 def _transition_stage(delivery, stage, to_status, *, source, reason, by):
@@ -2475,18 +1608,6 @@ def resolve_recovery(
         return event
 
 
-def _parse_utc_timestamp(raw, *, label):
-    if not isinstance(raw, str) or not raw:
-        raise PlanError(f"{label} is missing")
-    try:
-        parsed = datetime.fromisoformat(raw)
-    except ValueError as exc:
-        raise PlanError(f"{label} is invalid") from exc
-    if parsed.tzinfo is None:
-        raise PlanError(f"{label} must include a timezone")
-    return parsed.astimezone(timezone.utc)
-
-
 def _active_budget_targets(root, agent):
     base = pathlib.Path(root) / "docs" / "delivery"
     if not base.is_dir():
@@ -2553,30 +1674,6 @@ def _remember_budget_event(stage, event_id):
     stage.budget_events = stage.budget_events[-128:]
 
 
-def _active_seconds(stage, now):
-    elapsed = float(stage.usage["seconds"])
-    if stage.claimed_at:
-        started = _parse_utc_timestamp(
-            stage.claimed_at, label=f"stage {stage.id} claimed_at"
-        )
-        elapsed += max(0.0, (now - started).total_seconds())
-    return elapsed
-
-
-def _usage_budget_reason(stage):
-    dimensions = (
-        ("max_seconds", "seconds"),
-        ("max_tool_calls", "tool_calls"),
-        ("max_turns", "turns"),
-        ("max_tokens", "tokens"),
-        ("max_usd", "cost_usd"),
-    )
-    for budget_key, usage_key in dimensions:
-        if stage.usage[usage_key] > stage.budget[budget_key]:
-            return budget_key
-    return ""
-
-
 def _mark_budget_exceeded(root, delivery, stage, reason, *, now):
     if stage.claimed_at:
         stage.usage["seconds"] = _active_seconds(stage, now)
@@ -2599,37 +1696,6 @@ def _mark_budget_exceeded(root, delivery, stage, reason, *, now):
         actor="kernel",
     )
     write_views(root, delivery, not_checked=delivery.done_when or "none")
-
-
-def tool_call_signature(tool_name, tool_input):
-    """Return a deterministic digest without persisting raw tool input."""
-    if not isinstance(tool_name, str) or not tool_name.strip():
-        raise PlanError("loop detection requires a tool name")
-    if not isinstance(tool_input, dict):
-        raise PlanError("loop detection requires an object tool input")
-    canonical = json.dumps(
-        {"tool": tool_name, "input": tool_input},
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _repeated_tool_cycle(history):
-    signatures = [entry["signature"] for entry in history]
-    repeats = _LOOP_POLICY["repeatThreshold"]
-    max_cycle = min(
-        _LOOP_POLICY["maxCycleLength"],
-        len(signatures) // repeats,
-    )
-    for cycle_length in range(1, max_cycle + 1):
-        width = cycle_length * repeats
-        tail = signatures[-width:]
-        pattern = tail[:cycle_length]
-        if tail == pattern * repeats:
-            return cycle_length
-    return 0
 
 
 def _mark_loop_detected(root, delivery, stage, history, cycle_length, *, now):
@@ -2976,71 +2042,15 @@ def _validate_stages(stages):
 
 
 def _wip_count(root, sprint):
-    count = 0
-    for name in sprint.stories:
-        if not _state_path(root, name).is_file():
-            continue
-        if load(root, name).status == "running":
-            count += 1
-    return count
-
-
-def running_sprints(root):
-    base = _project_path(root, "docs", "sprints", label="sprint path")
-    if not base.is_dir():
-        return []
-    found = []
-    for path in sorted(base.glob("*/sprint.json")):
-        resolved = path.resolve(strict=False)
-        try:
-            resolved.relative_to(base.resolve())
-        except ValueError as exc:
-            raise PlanError("sprint state path escapes the project") from exc
-        sprint = Sprint(**json.loads(resolved.read_text()))
-        _safe_identifier(sprint.id, "sprint id")
-        if sprint.id != path.parent.name:
-            raise PlanError("sprint state id does not match its directory")
-        if sprint.status == "running":
-            found.append(sprint)
-    return found
-
-
-def _resolve_sprint(root, sprint_id):
-    running = running_sprints(root)
-    if len(running) > 1:
-        raise PlanError("two or more sprints are running")
-    if sprint_id:
-        path = _sprint_dir(root, sprint_id) / "sprint.json"
-        if not path.is_file():
-            raise PlanError(f"sprint {sprint_id} is missing")
-        chosen = load_sprint(root, sprint_id)
-        if chosen.status != "running":
-            raise PlanError(f"sprint {sprint_id} is {chosen.status}")
-        if any(sprint.id != chosen.id for sprint in running):
-            raise PlanError("two or more sprints are running")
-        return chosen
-    if len(running) == 1:
-        return running[0]
-    return None
+    return _wip_count_impl(root, sprint, load_delivery=load)
 
 
 def _attach_sprint(root, name, sprint_id):
-    chosen = _resolve_sprint(root, sprint_id)
-    if chosen is None:
-        return ""
-    if _wip_count(root, chosen) >= chosen.wip:
-        raise PlanError("sprint WIP is full")
-    return chosen.id
+    return _attach_sprint_impl(root, name, sprint_id, load_delivery=load)
 
 
 def _remember_story(root, sprint_id, name):
-    if not sprint_id:
-        return
-    sprint = load_sprint(root, sprint_id)
-    if name not in sprint.stories:
-        sprint.stories.append(name)
-        save_sprint(root, sprint)
-    write_sprint_view(root, sprint)
+    return _remember_story_impl(root, sprint_id, name, load_delivery=load)
 
 
 def plan(
@@ -3519,19 +2529,6 @@ def _did_on_disk(root, stage):
 
 def _cap_hit(delivery):
     return delivery.spawns >= delivery.cap and delivery.status != "done"
-
-
-def _paths_overlap(left, right):
-    left_parts = pathlib.PurePosixPath(left).parts
-    right_parts = pathlib.PurePosixPath(right).parts
-    shortest = min(len(left_parts), len(right_parts))
-    return left_parts[:shortest] == right_parts[:shortest]
-
-
-def _path_is_within(candidate, owned):
-    candidate_parts = pathlib.PurePosixPath(candidate).parts
-    owned_parts = pathlib.PurePosixPath(owned).parts
-    return candidate_parts[:len(owned_parts)] == owned_parts
 
 
 def _validate_reported_paths(stage, did_paths):
@@ -4054,118 +3051,25 @@ def _commit_report(root, name, path, fields, verifications, verified_stage):
     return delivery
 
 
-@dataclass
-class Sprint:
-    id: str
-    goal: str
-    wip: int
-    stories: list
-    status: str
-
-
-def _sprint_dir(root, sprint_id):
-    sprint_id = _safe_identifier(sprint_id, "sprint id")
-    return _project_path(
-        root, "docs", "sprints", sprint_id, label="sprint path"
-    )
-
-
-def _sprint_state_path(root, sprint_id):
-    return _project_path(
-        root,
-        "docs",
-        "sprints",
-        _safe_identifier(sprint_id, "sprint id"),
-        "sprint.json",
-        label="sprint state path",
-    )
-
-
-def _sprint_view_path(root, sprint_id):
-    return _project_path(
-        root,
-        "docs",
-        "sprints",
-        _safe_identifier(sprint_id, "sprint id"),
-        "sprint.md",
-        label="sprint view path",
-    )
-
-
-def save_sprint(root, sprint):
-    folder = _sprint_dir(root, sprint.id)
-    folder.mkdir(parents=True, exist_ok=True)
-    _write_text_atomic(
-        _sprint_state_path(root, sprint.id),
-        json.dumps(asdict(sprint), indent=2) + "\n",
-    )
-
-
-def load_sprint(root, sprint_id):
-    data = json.loads(_sprint_state_path(root, sprint_id).read_text())
-    return Sprint(**data)
-
-
-def _running_sprint(root):
-    found = running_sprints(root)
-    return found[0] if found else None
-
-
 def render_sprint(root, sprint):
-    lanes = []
-    for name in sprint.stories:
-        if not _state_path(root, name).is_file():
-            lanes.append(f"· {name}")
-            continue
-        mark = _BOARD_MARK.get(load(root, name).status, "·")
-        lanes.append(f"{mark} {name}")
-    board = " ".join(lanes) if lanes else "none"
-    return (
-        f"GOAL: {sprint.goal}\n"
-        f"WIP: {_wip_count(root, sprint)}/{sprint.wip}\n"
-        f"BOARD: {board}\n"
-        f"STATUS: {sprint.status}\n"
-    )
+    return _render_sprint_board_impl(root, sprint, load_delivery=load)
 
 
 def write_sprint_view(root, sprint):
-    folder = _sprint_dir(root, sprint.id)
-    folder.mkdir(parents=True, exist_ok=True)
-    _write_text_atomic(_sprint_view_path(root, sprint.id), render_sprint(root, sprint))
+    return _write_sprint_board_impl(root, sprint, load_delivery=load)
 
 
 def sprint_start(root, *, id, goal, wip):
-    existing = _running_sprint(root)
-    if existing is not None:
-        write_sprint_view(root, existing)
-        return existing
-    sprint = Sprint(id=id, goal=goal, wip=wip, stories=[], status="running")
-    save_sprint(root, sprint)
-    write_sprint_view(root, sprint)
-    return sprint
+    return _start_sprint_impl(root, id=id, goal=goal, wip=wip, load_delivery=load)
 
 
 def _sprint_blocked(root, sprint):
-    for name in sprint.stories:
-        if not _state_path(root, name).is_file():
-            return True
-        if load(root, name).status == "running":
-            return True
-    return False
+    return _sprint_blocked_impl(root, sprint, load_delivery=load)
 
 
 def sprint_close(root, sprint_id, *, force=False):
-    sprint = load_sprint(root, sprint_id)
-    blocked = _sprint_blocked(root, sprint)
-    if blocked and not force:
-        raise PlanError("sprint close rejected: a story is still running")
-    sprint.status = "stopped" if blocked else "done"
-    save_sprint(root, sprint)
-    write_sprint_view(root, sprint)
-    return sprint
+    return _close_sprint_impl(root, sprint_id, force=force, load_delivery=load)
 
 
 def sprint_text(root, sprint_id):
-    sprint = load_sprint(root, sprint_id)
-    write_sprint_view(root, sprint)
-    return _sprint_view_path(root, sprint_id).read_text()
+    return _read_sprint_text_impl(root, sprint_id, load_delivery=load)
