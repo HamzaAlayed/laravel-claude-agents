@@ -269,7 +269,7 @@ def build_manifest():
     manifest = '''{
   "name": "laravel-team",
   "version": "%s",
-  "description": "A 18-agent Laravel-specialized team plus 14 workflow commands, 8 on-demand skills, and 9 production guardrail hooks.",
+  "description": "A 18-agent Laravel-specialized team plus 15 workflow commands, 8 on-demand skills, and 9 production guardrail hooks.",
   "contextFileName": "GEMINI.md"
 }
 ''' % version

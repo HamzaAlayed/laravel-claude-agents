@@ -2064,6 +2064,10 @@ expect "plugin records actual subagent start" "1" \
   "$(hook_command_count "$SCRIPT_DIR/hooks/hooks.json" SubagentStart "" /scripts/enforce-kernel-budgets.sh)"
 expect "plugin records actual subagent finish" "1" \
   "$(hook_command_count "$SCRIPT_DIR/hooks/hooks.json" SubagentStop "" /scripts/enforce-kernel-budgets.sh)"
+expect "plugin wires Agent Teams TaskCompleted quality gate" "1" \
+  "$(hook_command_count "$SCRIPT_DIR/hooks/hooks.json" TaskCompleted "" /scripts/enforce-team-quality.sh)"
+expect "plugin wires Agent Teams TeammateIdle quality gate" "1" \
+  "$(hook_command_count "$SCRIPT_DIR/hooks/hooks.json" TeammateIdle "" /scripts/enforce-team-quality.sh)"
 
 # install_dir copies files only, so scripts/guild-kernel/ needs a dedicated
 # installer — same shape as install_console. Eval workdirs go through
@@ -2134,6 +2138,14 @@ expect "installer records actual subagent start" "1" \
   "$(hook_command_count "$INSTALL_DEST/.claude/settings.json" SubagentStart "" ./scripts/enforce-kernel-budgets.sh)"
 expect "installer records actual subagent finish" "1" \
   "$(hook_command_count "$INSTALL_DEST/.claude/settings.json" SubagentStop "" ./scripts/enforce-kernel-budgets.sh)"
+expect "install dest contains the Agent Teams quality-gate hook" "1" \
+  "$([ -x "$INSTALL_DEST/scripts/enforce-team-quality.sh" ] && echo 1 || echo 0)"
+expect "install dest contains the Agent Teams quality-gate engine" "1" \
+  "$([ -f "$INSTALL_DEST/scripts/enforce-team-quality.py" ] && echo 1 || echo 0)"
+expect "installer wires Agent Teams TaskCompleted quality gate" "1" \
+  "$(hook_command_count "$INSTALL_DEST/.claude/settings.json" TaskCompleted "" ./scripts/enforce-team-quality.sh)"
+expect "installer wires Agent Teams TeammateIdle quality gate" "1" \
+  "$(hook_command_count "$INSTALL_DEST/.claude/settings.json" TeammateIdle "" ./scripts/enforce-team-quality.sh)"
 rm -rf "$INSTALL_DEST"
 
 echo

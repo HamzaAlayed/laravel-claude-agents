@@ -285,6 +285,8 @@ desired = [
     ("SubagentStop", "",          "./scripts/emit-agent-events.sh"),
     ("SubagentStart", "",         "./scripts/enforce-kernel-budgets.sh"),
     ("SubagentStop", "",          "./scripts/enforce-kernel-budgets.sh"),
+    ("TaskCompleted", "",         "./scripts/enforce-team-quality.sh"),
+    ("TeammateIdle", "",          "./scripts/enforce-team-quality.sh"),
 ]
 
 def has_command(entry, matcher, command):

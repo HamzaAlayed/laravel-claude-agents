@@ -23,6 +23,7 @@ Last verified 2026-09-28 against pack v9.10.0.
 | [`docs/read-only-by-design.md`](read-only-by-design.md) | How reviewer read-only is enforced, and where it stops. |
 | [`docs/onboarding.md`](onboarding.md) | Adopting-team guide: first delivery, `/teach`, reading a scorecard. |
 | [`docs/agent-harness.md`](agent-harness.md) | Shared lifecycle, budgets, approvals, verification, retries, recovery, and feedback routing plus all agent policy profiles. |
+| [`docs/agent-teams.md`](agent-teams.md) | Two-track model for deterministic `guild-kernel` deliveries vs. interactive Claude Code Agent Teams (`--team`), `TaskCompleted`/`TeammateIdle` quality gates, display-mode caveats, and `--adaptive` deprecation. |
 | [`docs/orchestration-contract.md`](orchestration-contract.md) | Canonical pipeline lifecycle prose, generated carriers, maintenance workflow, and drift recovery. |
 | [`docs/adversarial-testing.md`](adversarial-testing.md) | Versioned engineering-loop attack matrix, threat boundary, protected invariants, and failure runbook. |
 | [`docs/observability.md`](observability.md) | Delivery event schema, hash-chain verification, derived trace artifacts, and integrity-recovery runbook. |

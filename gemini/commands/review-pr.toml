@@ -1,4 +1,4 @@
-description = "Run a layered review of the current branch diff — correctness, security, test coverage, performance — and aggregate into one verdict.  (args: [base-branch] [--adaptive])"
+description = "Run a layered review of the current branch diff — correctness, security, test coverage, performance — and aggregate into one verdict.  (args: [base-branch] [--adaptive] [--team])"
 
 prompt = '''
 # Review PR — diff against `{{args}}`
@@ -86,4 +86,15 @@ Layered review of the current branch against base `{{args}}` (default `main`). F
    - **APPROVE** if clean.
 
 5. **Do not edit code.** Findings route to their owner agents (`backend-developer`, `database-developer`, `frontend-developer`) for the actual fixes.
+
+## Team mode (`--team`)
+
+When `--team` is passed in an interactive Claude Code session with `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`:
+
+- **Skip `guild-kernel`** for this review run — do not mix the kernel task state and the Agent Teams task list in the same session.
+- **Spawn a 4-reviewer agent team** (`tech-lead`, `security-engineer`, `performance-engineer`, `qa-engineer`), giving each reviewer the base diff, changed-file list, and their dedicated review lens.
+- **Cross-examine findings via `SendMessage`:** Ask teammates to challenge false positives and reconcile overlapping findings before reporting back to the lead.
+- **Inline key domain checks in spawn prompts:** Claude Code Agent Teams does not auto-load subagent `skills` frontmatter onto teammates, and in-process teammates are not restored across `/resume`.
+- **Fallback:** If `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` is unset or the session is non-interactive (Console / headless `-p` / Agent SDK), run the standard parallel subagent review above instead.
+- Return the exact same verdict structure (`APPROVE` / `APPROVE-WITH-NITS` / `REQUEST-CHANGES`) without editing production code.
 '''

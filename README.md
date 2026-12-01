@@ -108,7 +108,8 @@ Fixture-driven capture of the Guild console company floor (Adam + Dina, parked c
     ├── refactor-to-action.md     # Extract a fat controller method into an Action class
     ├── ship-checklist.md         # Pre-release verification → SHIP / HOLD / CONDITIONAL verdict
     ├── add-test.md               # Generate a test plan + tests for a class/route/component
-    ├── review-pr.md              # Layered diff review → tech-lead + security + QA + perf
+    ├── review-pr.md              # Layered diff review → tech-lead + security + QA + perf (supports --team)
+    ├── investigate.md            # Competing-hypothesis root-cause investigation (supports --team)
     ├── audit-agents.md           # Audit the pack's own orchestration contract — Interface placement, tool grants, artifact routing, read-only enforcement
     ├── optimize-query.md         # Diagnose a slow query/endpoint, route fixes to owners
     ├── upgrade-laravel.md        # Staged Laravel version-upgrade plan
@@ -129,6 +130,8 @@ scripts/
 ├── enforce-kernel-approvals.py   # Durable approval and kernel-state policy engine
 ├── enforce-kernel-budgets.sh     # Meter stages and stop exact repeated tool cycles
 ├── enforce-kernel-budgets.py     # Persist usage, enforce budgets, and detect loops
+├── enforce-team-quality.sh       # Quality gates for Claude Code Agent Teams (TaskCompleted / TeammateIdle)
+├── enforce-team-quality.py       # Team task completion and idle-blocker policy engine
 ├── enforce-sensitive-access.sh   # Block secret reads and common exfiltration shapes
 ├── enforce-sensitive-access.py   # Cross-runtime sensitive-access policy engine
 ├── security-harness.py           # Validate security policy and seal posture receipts
@@ -354,7 +357,9 @@ Use Claude Code v2.1.293 or later for support across all three 5.5 models.
 
 **Reviewers cannot edit code.** `tech-lead`, `security-engineer`, `performance-engineer`, and `peer-router` are read-only (`disallowedTools: Edit, Write`). They return findings; the `delivery-coordinator` persists the reports and builders apply the changes. This keeps reviews trustworthy and prevents reviewer drift. (On the residual `Bash` write-vector and how to fully sandbox a reviewer, see [docs/read-only-by-design.md](docs/read-only-by-design.md).)
 
-**Guardrails fail closed.** The thirteen guardrail hooks are deny-rules. Shell guards use a tested parser-fallback chain (jq → python3 → conservative bare-string matching), while the Python-backed kernel and security policies fail closed if their runtime or state is invalid. CI runs the full shell harness with and without jq. The one fail-open script is the board observer, deliberately: a dashboard must never block delivery.
+**Guardrails fail closed.** The fourteen guardrail hooks are deny-rules. Shell guards use a tested parser-fallback chain (jq → python3 → conservative bare-string matching), while the Python-backed kernel and security policies fail closed if their runtime or state is invalid. CI runs the full shell harness with and without jq. The one fail-open script is the board observer, deliberately: a dashboard must never block delivery.
+
+**Two-track Agent Teams model.** Deterministic delivery commands (`/make-feature`, `/ship-checklist`, `/upgrade-laravel`, `/console`) stay on `guild-kernel` + synchronous subagents so hard budgets, owned paths, approvals, hash-chained observability, and `/resume` remain intact. Interactive exploration and debate commands (`/review-pr --team`, `/investigate --team`) opt into Claude Code Agent Teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`), gated by `TaskCompleted` and `TeammateIdle` hooks. See [docs/agent-teams.md](docs/agent-teams.md).
 
 **Sensitive work waits for the human.** A stage declares `approval_categories`
 from its selected agent profile. The kernel shows pending lanes as `⏸`, omits
@@ -460,7 +465,8 @@ Each is a thin orchestrator that hands work to the right specialist agent.
 | `/refactor-to-action <Controller@method>` | Extracts the method into an Action class with a single `handle()` and a test.                                                                  |
 | `/ship-checklist`                         | Produces `docs/qa/release-<version>.md` with verdict: SHIP / HOLD / CONDITIONAL.                                                               |
 | `/add-test <Class, route, or component>`  | Builds a test plan (happy path + failure modes + allowed/denied authz), detects Pest vs PHPUnit, hands implementation to `qa-engineer`.        |
-| `/review-pr [base-branch]`                | Layered diff review — fans out to `tech-lead`, `security-engineer`, `qa-engineer`, `performance-engineer`; one verdict with Blocking/Should-fix/Nits. |
+| `/review-pr [base-branch] [--team]`       | Layered diff review — fans out to `tech-lead`, `security-engineer`, `qa-engineer`, `performance-engineer`; one verdict with Blocking/Should-fix/Nits. Pass `--team` for interactive Agent Teams debate. |
+| `/investigate <symptom> [--team]`         | Competing-hypothesis root-cause investigation for gnarly bugs, flaky tests, or regressions; read-only disproof matrix and fix brief. Pass `--team` for interactive Agent Teams debate. |
 | `/audit-agents [base-branch]`             | Fans out 5 dimension checks over the pack's own agent/command definitions — Interface placement, tool grants, stage-return consistency, artifact routing, read-only enforcement. CLEAN or DRIFT-FOUND, diff-scoped or full-scan. |
 | `/optimize-query <route, query, method>`  | Captures the query + timing, diagnoses (index/N+1/`SELECT *`/unbounded), routes index fixes to `database-developer`, shape fixes to `backend-developer`. |
 | `/upgrade-laravel <target-version>`       | Inventories breaking changes + first-party package compat, produces a staged upgrade plan with a verify checkpoint per stage.                  |
@@ -492,6 +498,7 @@ They exit `2` to block and print a clear reason.
 | `enforce-agent-paths.sh`        | Native `Write`, `Edit`, and `NotebookEdit` calls from a Guild agent participating in an active delivery before its stage is claimed, outside its stage’s `owned_paths`, or while ownership is ambiguous. `deny` profiles cannot use native write tools; `docs-only` profiles stay inside registry-declared documentation roots. Direct point-work remains the fast path when no active delivery contains that agent. Claude Code only. |
 | `enforce-kernel-approvals.sh`   | Planned Guild subagents using tools before their stage is approved and claimed; subagent attempts to grant approval, waive criteria, mutate checkpoints, or assign feedback routes; direct native edits or write-shaped Bash against `docs/delivery/*/kernel.json`. User-authoritative provenance stays kernel-owned. Claude Code only. |
 | `enforce-kernel-budgets.sh`     | Planned Guild stages after their time/tool-call ceiling, self-recorded aggregate usage, missing completion telemetry, a turns/tokens/USD overage, or an exact one-to-four-step tool cycle repeated three times. Usage and terminal evidence stay durable in `kernel.json`; raw loop inputs do not. Claude Code meters automatically; other runtimes use the kernel CLI when they expose equivalent totals. |
+| `enforce-team-quality.sh`       | Claude Code Agent Teams `TaskCompleted` and `TeammateIdle` quality gates — fails closed on malformed JSON, blocks secret literals without echoing them, blocks premature task completion carrying `BLOCKED` / `NEEDS-DECISION` / `UNVERIFIED` / `WIP` / `TODO:` / `FIXME:` markers, and rejects teammates going idle in explicit blocked/error states. Claude Code only. |
 | `enforce-sail.sh`               | Bare `php artisan` / `composer` / `vendor/bin/{pint,pest,phpunit,phpstan}` on a **Sail** project — the block message carries the exact `./vendor/bin/sail …` rewrite, so the agent self-corrects in one turn. Active only when both `vendor/bin/sail` and a compose file exist (the sail *dependency* alone — the Herd/Valet shape — stays untouched). Opt out with `LARAVEL_AGENTS_SAIL=0`. |
 | `emit-agent-events.sh`          | Nothing — an **observer**, not a guard: wired as `PreToolUse` **and** `PostToolUse` on the subagent tool (`Agent\|Task`), it streams every subagent start / finish (agent, task, duration, tokens) to `.claude/agents-board.jsonl` for the `/board` live dashboard. Always exits 0. Claude Code only. |
 
@@ -524,7 +531,14 @@ Example hook config (`.claude/settings.json`) — these are the registrations `i
       {"matcher": "Agent|Task", "hooks": [{"type": "command", "command": "./scripts/enforce-kernel-budgets.sh"}]}
     ],
     "SubagentStop": [
-      {"matcher": "", "hooks": [{"type": "command", "command": "./scripts/emit-agent-events.sh"}]}
+      {"matcher": "", "hooks": [{"type": "command", "command": "./scripts/emit-agent-events.sh"}]},
+      {"matcher": "", "hooks": [{"type": "command", "command": "./scripts/enforce-kernel-budgets.sh"}]}
+    ],
+    "TaskCompleted": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "./scripts/enforce-team-quality.sh"}]}
+    ],
+    "TeammateIdle": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "./scripts/enforce-team-quality.sh"}]}
     ]
   }
 }
@@ -543,7 +557,7 @@ Add the marketplace once, then install the plugin:
 /plugin install laravel-team@laravel-claude-agents
 ```
 
-That registers all 18 agents, the 16 slash commands, the `laravel-conventions` skill, and the 13 guardrail hooks (wired through `${CLAUDE_PLUGIN_ROOT}`). Update with `/plugin marketplace update laravel-claude-agents`. To share with a team, install at project scope:
+That registers all 18 agents, the 17 slash commands, the `laravel-conventions` skill, and the 14 guardrail hooks (wired through `${CLAUDE_PLUGIN_ROOT}`). Update with `/plugin marketplace update laravel-claude-agents`. To share with a team, install at project scope:
 
 ```
 /plugin install laravel-team@laravel-claude-agents --scope project
@@ -564,7 +578,7 @@ git clone https://github.com/HamzaAlayed/laravel-claude-agents
 gemini extensions install ./laravel-claude-agents/gemini
 ```
 
-It registers the 18 subagents (auto-delegated, or call `@backend-developer` etc.), the 14 commands as slash commands, the `laravel-conventions` skill, and the guardrail hooks (wired as `BeforeTool` via `${extensionPath}`). The Claude-specific frontmatter is translated automatically: tool names mapped (`Bash`→`run_shell_command`, …), read-only reviewers expressed as a tools allowlist, commands rewritten to TOML (`{{args}}` is already Gemini's token), and `model`/`isolation`/`memory` dropped (no Gemini equivalent).
+It registers the 18 subagents (auto-delegated, or call `@backend-developer` etc.), the 15 commands as slash commands, the `laravel-conventions` skill, and the guardrail hooks (wired as `BeforeTool` via `${extensionPath}`). The Claude-specific frontmatter is translated automatically: tool names mapped (`Bash`→`run_shell_command`, …), read-only reviewers expressed as a tools allowlist, commands rewritten to TOML (`{{args}}` is already Gemini's token), and `model`/`isolation`/`memory` dropped (no Gemini equivalent).
 
 
 #### Codex CLI
@@ -615,7 +629,7 @@ From the root of your Laravel project:
 curl -fsSL https://raw.githubusercontent.com/HamzaAlayed/laravel-claude-agents/main/install.sh | bash
 ```
 
-The installer self-clones to a temp dir, copies agents, commands, scripts, and harness config, drops a `CLAUDE.md`, wires up the guardrail hooks in `.claude/settings.json`, and cleans up after itself. Install the skills separately with `npx skills add HamzaAlayed/laravel-claude-agents`.
+The installer self-clones to a temp dir, copies agents, commands, skills, scripts, and harness config, drops a `CLAUDE.md`, wires up the guardrail hooks in `.claude/settings.json`, and cleans up after itself.
 
 Global install (agents and commands available in every project; scripts, config, hooks, and `CLAUDE.md` are installed only in project mode):
 
@@ -732,7 +746,7 @@ For point work, call a specialist directly:
 
 ## Usage in Gemini CLI
 
-After `gemini extensions install ./laravel-claude-agents/gemini`, the 18 agents load as Gemini subagents, the 14 commands as slash commands, the `laravel-conventions` skill, and the guardrail hooks.
+After `gemini extensions install ./laravel-claude-agents/gemini`, the 18 agents load as Gemini subagents, the 15 commands as slash commands, the `laravel-conventions` skill, and the guardrail hooks.
 
 **Invoke a specialist** — either let Gemini auto-delegate from your description, or target one explicitly with `@`:
 
