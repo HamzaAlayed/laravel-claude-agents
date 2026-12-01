@@ -66,6 +66,7 @@ Remote one-liner:
 Installs:
   agents/    -> <target>/.claude/agents/
   commands/  -> <target>/.claude/commands/
+  skills/    -> <target>/.claude/skills/
   scripts/   -> <target>/scripts/ (project installs only)
   CLAUDE.md  -> <target>/CLAUDE.md (from template, only if missing)
   hooks      -> merged into <target>/.claude/settings.json (idempotent)
@@ -156,6 +157,20 @@ install_dir() {
   shopt -u nullglob
 
   echo "  $what: $copied copied, $skipped skipped, $backed_up backed up -> $dest"
+}
+
+# skills/ contains subdirectories (SKILL.md + references/), which install_dir skips.
+install_skills() {
+  local src="$SCRIPT_DIR/skills"
+  local dest="$DEST_ROOT/skills"
+  if [ ! -d "$src" ]; then
+    echo "  skills: source missing — skipped"
+    return 0
+  fi
+  mkdir -p "$dest"
+  cp -R "$src/." "$dest/"
+  find "$dest" -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
+  echo "  skills: installed -> $dest"
 }
 
 # scripts/console/ and scripts/guild-kernel/ are trees, which
@@ -270,6 +285,8 @@ desired = [
     ("SubagentStop", "",          "./scripts/emit-agent-events.sh"),
     ("SubagentStart", "",         "./scripts/enforce-kernel-budgets.sh"),
     ("SubagentStop", "",          "./scripts/enforce-kernel-budgets.sh"),
+    ("TaskCompleted", "",         "./scripts/enforce-team-quality.sh"),
+    ("TeammateIdle", "",          "./scripts/enforce-team-quality.sh"),
 ]
 
 def has_command(entry, matcher, command):
@@ -318,6 +335,7 @@ mkdir -p "$DEST_ROOT/agents" "$DEST_ROOT/commands"
 
 install_dir "$SCRIPT_DIR/agents"   "$DEST_ROOT/agents"   "agents"
 install_dir "$SCRIPT_DIR/commands" "$DEST_ROOT/commands" "commands"
+install_skills
 
 # scripts/ goes into <target>/scripts (not under .claude/) so projects can reuse
 # them in CI and in hooks.

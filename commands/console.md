@@ -49,7 +49,7 @@ only — it drives the Claude Agent SDK, which the other runtimes don't ship.
   run's mode already allows them — a `Read` is not forced through the browser. The
   agent's card now says how many of its calls ran unasked, so the transcript is
   not mistaken for an approval record.
-- The five guardrail hooks still apply. A hook deny outranks every permission
+- All Guild guardrail hooks still apply. A hook deny outranks every permission
   mode, so the console cannot be used to route around them — including the
   auto-approved read-only calls above.
 - `/board` is unchanged and still covers runs you start in the terminal.

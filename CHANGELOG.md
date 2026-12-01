@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [9.15.0] - 2026-12-01
+
+### Added
+
+- Add two-track Claude Code Agent Teams integration (`docs/agent-teams.md`): keep deterministic deliveries on `guild-kernel` + synchronous subagents while enabling interactive peer-debate workflows via `/review-pr --team` and the new `/investigate` competing-hypothesis debugging command.
+- Ship `scripts/enforce-team-quality.sh` and `scripts/enforce-team-quality.py`, wired on Claude Code's `TaskCompleted` and `TeammateIdle` hooks in `hooks/hooks.json` and `install.sh`.
+- Warn on `guild.py plan` and in `scripts/enforce-kernel-budgets.py` when `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` is enabled during an active `guild-kernel` delivery.
+
+### Changed
+
+- Modularize `scripts/guild-kernel/kernel.py` by extracting cohesive internal modules (`kernel_storage.py`, `kernel_usage.py`, `kernel_observability.py`, `kernel_views.py`, `kernel_sprints.py`) while preserving all public and test-imported APIs.
+- Deduplicate Console pricing rates in `scripts/console/engine.py` by loading model rates and cache multipliers directly from `config/agent-harness.json`.
+- Mark `--adaptive` (`peer-router`) deprecated for interactive peer collaboration in favor of native Agent Teams while keeping full 9.x compatibility.
+
+### Fixed
+
+- Fix `scripts/console/server.py` and `scripts/console/serve.py` so `guild.py` resolves relative to the pack root instead of the process CWD, forward `kernel_root` consistently across board/ingest/watch paths, and guard `httpd.watched` with a lock across HTTP handler and watcher threads.
+- Fix `install.sh` to copy `skills/` recursively (including `delivery-templates` and checklists) in both project and global installs.
+- Close additional file-write vectors in `scripts/enforce-reviewer-readonly.sh` (`rsync`, `patch`, `install`, `dd of=`, `curl -o/-O`, `wget -O`, and inline interpreter file-write calls) while keeping read-only inline expressions allowed.
+- Relax exact-dict equality checks in `scripts/enforce-kernel-approvals.py` to invariant subset checks so additive policy metadata in `config/agent-harness.json` does not fail closed.
+- Resolve `scripts/outcome-benchmark.py` relative to the pack root in `ProcessRunner` when absent in the target Laravel repository under `/plugin install`.
+- Update stale guardrail count prose in `commands/console.md`.
+
 ## [9.14.0] - 2026-11-27
 
 ### Added

@@ -190,6 +190,14 @@ class KernelBenchmarkPolicyTest(unittest.TestCase):
         )[0]
         self.assertEqual(stage.benchmark_criteria, ["queries-lower"])
 
+    def test_process_runner_resolves_pack_outcome_benchmark_when_project_lacks_scripts(self):
+        runner = guild.ProcessRunner()
+        resolved = runner._resolve_argv(
+            self.root,
+            ["python3", "scripts/outcome-benchmark.py", "verify", "--root", ".", "--", "r.json"],
+        )
+        self.assertEqual(resolved[1], str(REPO / "scripts" / "outcome-benchmark.py"))
+
 
 if __name__ == "__main__":
     unittest.main()

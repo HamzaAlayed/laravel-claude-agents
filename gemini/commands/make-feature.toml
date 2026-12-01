@@ -90,4 +90,6 @@ After all phases complete, summarise:
 - Routes added (`php artisan route:list` excerpt)
 - Tests passing (`php artisan test --filter=<Feature>` output)
 - Any human checkpoints surfaced
+
+> **Note on `--adaptive`:** The `--adaptive` (`peer-router`) packet-handoff mode is deprecated for interactive peer collaboration in favor of native Claude Code Agent Teams (`/review-pr --team`, `/investigate --team`; see `docs/agent-teams.md`), and remains supported throughout the 9.x line.
 '''

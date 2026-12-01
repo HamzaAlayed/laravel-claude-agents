@@ -105,6 +105,25 @@ if printf '%s' "$FLAT" | grep -qE '(^|[;&| ])(rm|mv|cp|touch|chmod|chown|truncat
    ! printf '%s' "$FLAT" | grep -qE '(^|[;&| ])(rm|mv|cp|touch)[ ]+(-[a-zA-Z]+[ ]+)*(/tmp/|"?\$TMPDIR)'; then
   block "filesystem mutation (rm/mv/cp/touch/chmod/chown/ln)"
 fi
+if printf '%s' "$FLAT" | grep -qE '(^|[;&| ])(rsync|patch|install)[ ]'; then
+  block "filesystem mutation (rsync/patch/install)"
+fi
+if printf '%s' "$FLAT" | grep -qE '(^|[;&| ])dd[ ][^;&|]*of=' &&
+   ! printf '%s' "$FLAT" | grep -qE '(^|[;&| ])dd[ ][^;&|]*of=(/dev/null|/tmp/[^ ;&|]*)'; then
+  block "dd writing to a file"
+fi
+if printf '%s' "$FLAT" | grep -qE '(^|[;&| ])curl[ ][^;&|]*([ ](-o|--output|-O|--remote-name)([ =]|$))' &&
+   ! printf '%s' "$FLAT" | grep -qE '(^|[;&| ])curl[ ][^;&|]*[ ](-o|--output)[ =]+(/dev/null|/tmp/[^ ;&|]*)'; then
+  block "curl writing output to a file"
+fi
+if printf '%s' "$FLAT" | grep -qE '(^|[;&| ])wget[ ][^;&|]*([ ](-O|--output-document)([ =]|$))' &&
+   ! printf '%s' "$FLAT" | grep -qE '(^|[;&| ])wget[ ][^;&|]*[ ](-O|--output-document)[ =]+(-|/dev/null|/tmp/[^ ;&|]*)'; then
+  block "wget writing output to a file"
+fi
+if printf '%s' "$FLAT" | grep -qE '(^|[;&| ])(php|python|python3|node|ruby)[ ]' &&
+   printf '%s' "$FLAT" | grep -qE '(file_put_contents|fopen\(|write_text\(|write_bytes\(|writeFile(Sync)?\(|createWriteStream\(|File\.write|open\([^)]*,[[:space:]]*\\?["'"'"'][wax])'; then
+  block "inline interpreter file write"
+fi
 if printf '%s' "$FLAT" | grep -qE '(^|[;&| ])composer[ ]+(install|update|require|remove|dump-autoload)|(^|[;&| ])(npm|pnpm|yarn)[ ]+(install|ci|add|update|remove|up)([ ]|$)'; then
   block "dependency mutation (composer/npm) — report the missing dependency as a review gap instead"
 fi

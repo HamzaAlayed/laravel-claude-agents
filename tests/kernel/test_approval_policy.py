@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import pathlib
@@ -88,6 +89,28 @@ class ApprovalPolicyIntegrationTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
         self.assertIn("kernel-owned", result.stderr)
+
+    def test_policy_invariants_allow_additive_fields_and_reject_tampering(self):
+        spec = importlib.util.spec_from_file_location(
+            "enforce_kernel_approvals",
+            REPO / "scripts" / "enforce-kernel-approvals.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # Additive metadata is tolerated.
+        mod._require_policy_invariants(
+            {"authority": "user", "requiredBeforeClaim": True, "notes": "v9.15"},
+            {"authority": "user", "requiredBeforeClaim": True},
+            pathlib.Path("config/agent-harness.json"),
+        )
+        # Missing or altered security invariant fails closed.
+        with self.assertRaises(mod.ApprovalStateError):
+            mod._require_policy_invariants(
+                {"authority": "agent", "requiredBeforeClaim": True},
+                {"authority": "user", "requiredBeforeClaim": True},
+                pathlib.Path("config/agent-harness.json"),
+            )
 
 
 if __name__ == "__main__":

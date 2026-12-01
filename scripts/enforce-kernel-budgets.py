@@ -30,6 +30,11 @@ import kernel  # noqa: E402
 _BUDGET_RECORD = re.compile(r"guild\.py\b.*\bbudget\s+record\b", re.DOTALL)
 
 
+def _agent_teams_enabled() -> bool:
+    raw = os.environ.get("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "")
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _agent_name(raw: object) -> str:
     if not isinstance(raw, str):
         return ""
@@ -170,6 +175,21 @@ def main() -> int:
         response = payload.get("tool_response")
         response = response if isinstance(response, dict) else {}
         if response.get("status") == "async_launched":
+            if _agent_teams_enabled():
+                try:
+                    target = kernel._budget_target(root, agent)
+                except (OSError, ValueError, kernel.PlanError):
+                    target = None
+                if target is not None:
+                    delivery_name, stage_id = target
+                    print(
+                        "warning: CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS is enabled while "
+                        f"kernel stage {delivery_name}/{stage_id} ({agent}) is running; "
+                        "async teammate spawns bypass synchronous PostToolUse completion "
+                        "telemetry. Disable CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS for "
+                        "guild-kernel deliveries or use interactive --team workflows.",
+                        file=sys.stderr,
+                    )
             return 0
         event_id = _event_id(payload, "completion", agent)
         metrics, missing = _completion_metrics(response)

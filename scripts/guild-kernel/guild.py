@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -18,9 +19,23 @@ import memory_store  # noqa: E402
 
 
 class ProcessRunner:
+    def _resolve_argv(self, cwd, argv):
+        cmd = list(argv)
+        if (
+            len(cmd) >= 2
+            and cmd[0] == "python3"
+            and cmd[1] == "scripts/outcome-benchmark.py"
+            and not (pathlib.Path(cwd) / cmd[1]).is_file()
+        ):
+            pack_script = HERE.parent / "outcome-benchmark.py"
+            if pack_script.is_file():
+                cmd[1] = str(pack_script)
+        return cmd
+
     def run(self, cwd, argv):
         if not isinstance(argv, (list, tuple)) or not argv:
             raise TypeError("verification runner requires a nonempty argument array")
+        argv = self._resolve_argv(cwd, argv)
         completed = subprocess.run(list(argv), cwd=cwd, shell=False)
         return completed.returncode
 
@@ -309,6 +324,19 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         if args.cmd == "plan":
+            teams_flag = os.environ.get(
+                "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", ""
+            ).strip().lower()
+            if teams_flag in {"1", "true", "yes", "on"}:
+                print(
+                    "NOTE: CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS is enabled. "
+                    "Agent Teams converts named subagents into async teammates whose "
+                    "completion telemetry bypasses synchronous PostToolUse budget hooks. "
+                    "Unset CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS for guild-kernel "
+                    "deliveries; use it only for interactive --team workflows "
+                    "(see docs/agent-teams.md).",
+                    file=sys.stderr,
+                )
             runner = ProcessRunner() if args.issue else None
             delivery = kernel.plan(
                 root=args.root,

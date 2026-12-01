@@ -87,7 +87,10 @@ class DeliveryObservabilityTest(unittest.TestCase):
         self.assertEqual(
             registry["shared"]["observabilityPolicy"], kernel._OBSERVABILITY_POLICY
         )
-        source = (REPO / "scripts/guild-kernel/kernel.py").read_text(encoding="utf-8")
+        source = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted((REPO / "scripts/guild-kernel").glob("kernel*.py"))
+        )
         for event_type in manifest["eventTypes"]:
             with self.subTest(event_type=event_type):
                 self.assertGreaterEqual(source.count(f'"{event_type}"'), 2)

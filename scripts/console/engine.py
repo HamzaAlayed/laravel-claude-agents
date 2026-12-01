@@ -76,7 +76,35 @@ def _load_budget_policy() -> tuple[dict, dict]:
     return dict(defaults), dict(ceilings)
 
 
+def _load_pricing_policy() -> dict:
+    """Load the release-owned pricing table from the shared harness registry."""
+    try:
+        registry = json.loads(HARNESS_PATH.read_text(encoding="utf-8"))
+        pricing = registry["shared"]["budgets"]["pricing"]
+        models = {
+            str(alias): (float(rates["input"]), float(rates["output"]))
+            for alias, rates in pricing["models"].items()
+        }
+        unknown = (
+            float(pricing["unknownModel"]["input"]),
+            float(pricing["unknownModel"]["output"]),
+        )
+        cache_read = float(pricing["cacheReadMultiplier"])
+        cache_write = float(pricing["cacheWriteMultiplier"])
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"invalid agent harness registry at {HARNESS_PATH}: {exc}") from exc
+    if not models:
+        raise RuntimeError(f"invalid agent harness registry at {HARNESS_PATH}: empty pricing.models")
+    return {
+        "models": models,
+        "unknown": unknown,
+        "cache_read": cache_read,
+        "cache_write": cache_write,
+    }
+
+
 DEFAULT_BUDGET, HARD_BUDGET_CEILINGS = _load_budget_policy()
+_PRICING_POLICY = _load_pricing_policy()
 DEFAULT_RETENTION_DAYS = 14
 DEFAULT_MAX_RUNS = 100
 DEFAULT_MAX_TRACE_BYTES = 25 * 1024 * 1024
@@ -90,19 +118,10 @@ _SECRET_VALUE = re.compile(
     r"(?:sk-ant-|ghp_|github_pat_)[A-Za-z0-9_-]+|"
     r"((?:password|passwd|secret|token|api[_-]?key)\s*[=:]\s*)[^\s,;]+"
 )
-_MODEL_RATES = {
-    "claude-fable-5": (10.0, 50.0),
-    "claude-opus-5": (5.0, 25.0),
-    "claude-opus-4-8": (5.0, 25.0),
-    "claude-opus-4-7": (5.0, 25.0),
-    "claude-opus-5-5": (4.0, 20.0),
-    "claude-sonnet-5": (3.0, 15.0),
-    "claude-sonnet-5-5": (2.0, 10.0),
-    "sonnet": (3.0, 15.0),
-    "claude-haiku-4-5": (1.0, 5.0),
-    "claude-haiku-5-5": (0.5, 2.5),  # Use the higher prompt tier for budget estimates.
-    "haiku": (1.0, 5.0),
-}
+_MODEL_RATES = _PRICING_POLICY["models"]
+_UNKNOWN_MODEL_RATE = _PRICING_POLICY["unknown"]
+_CACHE_READ_MULTIPLIER = _PRICING_POLICY["cache_read"]
+_CACHE_WRITE_MULTIPLIER = _PRICING_POLICY["cache_write"]
 
 
 def _normalize_budget(value) -> dict:
@@ -157,9 +176,9 @@ def _rates_for(model) -> tuple[float, float]:
     for alias in sorted(_MODEL_RATES, key=len, reverse=True):
         if name == alias or name.startswith(alias + "-") or name.startswith(alias + "["):
             return _MODEL_RATES[alias]
-    # Unknown models use the most expensive known rate so the runtime never
+    # Unknown models use the configured conservative rate so the runtime never
     # silently understates spend.
-    return (10.0, 50.0)
+    return _UNKNOWN_MODEL_RATE
 
 
 def _usage_cost(usage: dict, model) -> float:
@@ -173,8 +192,8 @@ def _usage_cost(usage: dict, model) -> float:
     return (
         input_tokens * input_rate
         + output_tokens * output_rate
-        + cache_read * input_rate * 0.1
-        + cache_write * input_rate * 2.0
+        + cache_read * input_rate * _CACHE_READ_MULTIPLIER
+        + cache_write * input_rate * _CACHE_WRITE_MULTIPLIER
     ) / 1_000_000
 
 
