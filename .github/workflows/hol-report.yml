@@ -1,0 +1,36 @@
+name: HOL registry report
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  report:
+    name: Report Claude plugin scan to HOL
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the Claude plugin scan target
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+          # HOL publishes CI results only for single-plugin scans. The regular
+          # CI workflow still scans the repository, including Gemini.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/gemini/gemini-extension.json
+      - name: Publish the scan summary to HOL
+        uses: hashgraph-online/ai-plugin-scanner-action@73376037d699497132dc1587f82e8abcbd426369 # v1.2.823
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
+        with:
+          format: markdown
+          output: ${{ runner.temp }}/hol-plugin-scan.md
+          online: "false"
+          install_cisco: "true"
+          cisco_skill_scan: "on"
+          pr_comment: "off"
+          report_to_hol: "true"
