@@ -20,9 +20,9 @@ only — it drives the Claude Agent SDK, which the other runtimes don't ship.
 2. **Start it in the background**, from the project root so the console serves
    the right working tree:
    `python3 <path>/scripts/console/serve.py --port ${1:-8378}`
-   First run creates `.claude/console/venv` and installs `claude-agent-sdk`
-   there — that takes a few seconds and only happens once. Port busy →
-   it increments on its own.
+   First run installs the hash-pinned dependencies in a versioned environment
+   under `.claude/console/`. The console reuses it until the dependency lock
+   changes. If the port is busy, the console tries the next one.
 
 3. **Report the tokenized URL it prints.** The token is minted per start and is
    required on every API call; a URL without it will not work.

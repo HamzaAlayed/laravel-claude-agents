@@ -3,7 +3,7 @@
 
   python3 scripts/console/serve.py [--port 8378] [--no-open]
 
-Bootstraps a venv holding claude-agent-sdk (the only pip dependency), mints a
+Bootstraps a venv from the console dependency lock, mints a
 per-start token, and serves the committed React bundle plus the JSON/SSE API on
 loopback. Re-execs itself inside the venv so the SDK import succeeds.
 """
@@ -11,6 +11,7 @@ loopback. Re-execs itself inside the venv so the SDK import succeeds.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import secrets
 import socket
@@ -24,7 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd()).resolve()
 PACK_ROOT = HERE.parent.parent
-VENV = ROOT / ".claude" / "console" / "venv"
+CONSOLE_DIR = ROOT / ".claude" / "console"
 DEFAULT_PORT = 8378
 MIN_PYTHON = (3, 10)
 
@@ -34,21 +35,43 @@ def die(message: str) -> None:
     raise SystemExit(1)
 
 
-def venv_python() -> Path:
-    return VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-
-
 def ensure_venv() -> Path:
-    python = venv_python()
-    if python.exists():
-        return python
-    print("guild-console: creating venv and installing claude-agent-sdk…")
+    requirements = HERE / "requirements.txt"
     try:
-        subprocess.run([sys.executable, "-m", "venv", str(VENV)], check=True)
-        subprocess.run([str(python), "-m", "pip", "install", "--quiet", "--upgrade",
-                        "pip", "claude-agent-sdk"], check=True)
-    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-        die(f"could not create the venv ({exc}). Install python3-venv and pip, then retry.")
+        fingerprint = hashlib.sha256(requirements.read_bytes()).hexdigest()[:16]
+        venv = CONSOLE_DIR / f"venv-{fingerprint}"
+        python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        ready = venv / ".ready"
+        if ready.is_file() and python.is_file():
+            return python
+
+        # Serialize first launches. The OS releases the lock if setup exits early.
+        CONSOLE_DIR.mkdir(parents=True, exist_ok=True)
+        with (CONSOLE_DIR / "bootstrap.lock").open("a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            if ready.is_file() and python.is_file():
+                return python
+            if venv.is_symlink():
+                raise OSError("console venv path is a symlink")
+
+            # A partial install never receives the marker. Rebuild it on retry.
+            print("guild-console: creating venv and installing pinned dependencies…")
+            subprocess.run([sys.executable, "-I", "-m", "venv", "--clear", str(venv)], check=True)
+            subprocess.run(
+                [str(python), "-I", "-m", "pip", "--disable-pip-version-check", "install", "--quiet",
+                 "--require-hashes", "--only-binary=:all:", "-r", str(requirements)],
+                check=True,
+            )
+            ready.touch()
+    except (subprocess.CalledProcessError, OSError) as exc:
+        die(f"could not provision the pinned console venv ({exc}). Check Python venv and pip, then retry.")
     return python
 
 
@@ -153,8 +176,8 @@ def main() -> int:
     try:
         import claude_agent_sdk  # noqa: F401
     except ImportError:
-        die("claude-agent-sdk is missing from the venv. Delete "
-            f"{VENV} and rerun to rebuild it.")
+        die("claude-agent-sdk could not be imported. Remove the .ready marker from "
+            f"{Path(sys.prefix)} and rerun to rebuild the console venv.")
 
     sys.path.insert(0, str(HERE))
     from engine import RunManager
