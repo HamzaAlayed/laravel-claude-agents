@@ -253,6 +253,7 @@ jobs:
           LITELLM_LOCAL_MODEL_COST_MAP: "True"
         with:
           format: markdown
+          output: ${{ runner.temp }}/hol-plugin-scan.md
           online: "false"
           install_cisco: "true"
           cisco_skill_scan: "on"
