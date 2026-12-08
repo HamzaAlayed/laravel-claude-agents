@@ -235,14 +235,29 @@ jobs:
   security-governance:
     name: security governance
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
       - name: Validate policy, attacks, hook denials, and source-bound receipt
         run: |
           python3 scripts/security-harness.py validate --root .
           python3 -m unittest discover -s tests/security -t tests/security -v
           python3 scripts/security-harness.py audit --root . --output "$RUNNER_TEMP/security-posture-receipt.json"
           python3 scripts/security-harness.py verify --root . --receipt "$RUNNER_TEMP/security-posture-receipt.json"
+      - name: Scan plugin and skills with HOL
+        uses: hashgraph-online/ai-plugin-scanner-action@73376037d699497132dc1587f82e8abcbd426369 # v1.2.823
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
+        with:
+          format: markdown
+          output: ${{ runner.temp }}/hol-plugin-scan.md
+          online: "false"
+          install_cisco: "true"
+          cisco_skill_scan: "on"
+          pr_comment: "off"
 
   reliability-operations:
     name: agent reliability operations
