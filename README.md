@@ -1,5 +1,7 @@
 # Laravel Guild — the 18-Agent Claude Code Team for Laravel
 
+[![HOL Guard](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fplugin%3Fslug%3Dhamzaalayed%252Flaravel-team%26metric%3Drelease)](https://hol.org/registry/plugins/hamzaalayed%2Flaravel-team?utm_source=hol_marketplace&utm_medium=plugins_badge&utm_campaign=plugins&utm_content=hamzaalayed%2Flaravel-team&ref=plugin-author-6883579b)
+
 **A guild of 18 master craftspeople for your Laravel codebase.** A production-grade, drop-in team of Claude Code subagents purpose-built for **Laravel** projects. Covers the full lifecycle — discovery, prioritization, architecture, design, frontend (Blade / Livewire / Inertia / Filament), backend (Eloquent / Form Requests / Policies / API Resources), database, mobile, QA (Pest / PHPUnit / Dusk), DevOps (Forge / Vapor / Envoyer / Kamal), security, performance, technical writing, tech leadership, scrum, package development, and end-to-end delivery coordination.
 
 Installable as a **Claude Code plugin** (one command), a **Cursor plugin**, a **Gemini CLI extension**, or a **Codex CLI** target, or via the classic `install.sh`. Guardrail hooks are tested in CI.
